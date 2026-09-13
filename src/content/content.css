@@ -1,0 +1,38 @@
+/* Link Shield — light-DOM styles for badges attached next to flagged links.
+   Everything else (banner, interstitial, tooltip) lives in a shadow root and
+   is styled from src/content/ui.js. `!important` keeps host pages from
+   restyling the badge. */
+.ls-badge {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  width: 16px !important;
+  height: 16px !important;
+  margin: 0 0 0 4px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  font: 700 10px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important;
+  color: #fff !important;
+  vertical-align: middle !important;
+  cursor: help !important;
+  text-decoration: none !important;
+  user-select: none !important;
+  position: relative !important;
+  z-index: 2147483000 !important;
+  box-shadow: 0 0 0 1.5px rgba(255,255,255,.85) !important;
+  line-height: 16px !important;
+}
+.ls-badge[data-level="suspicious"] { background: #d97706 !important; }
+.ls-badge[data-level="high"] { background: #dc2626 !important; }
+.ls-badge[data-level="critical"] { background: #7f1d1d !important; }
+.ls-badge[data-source="threat-list"] { background: #111827 !important; outline: 2px solid #dc2626 !important; }
+
+a[data-link-shield="high"], a[data-link-shield="critical"] {
+  text-decoration: underline wavy #dc2626 !important;
+  text-underline-offset: 3px !important;
+}
+a[data-link-shield="suspicious"] {
+  text-decoration: underline dotted #d97706 !important;
+  text-underline-offset: 3px !important;
+}

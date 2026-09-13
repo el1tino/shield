@@ -1,0 +1,73 @@
+/**
+ * Optional remote threat feed. OFF by default. This is the only place in the
+ * extension that performs a network request, and it only ever contacts the
+ * single URL the user typed into the Threat List page.
+ */
+import browser from 'webextension-polyfill';
+import { getSettings, getThreatEntries, setThreatEntries, getThreatSources, setThreatSources } from '../shared/storage.js';
+import { parseImport, dedupe } from '../engine/threatlist.js';
+
+export const REMOTE_ALARM = 'ls-remote-update';
+const MAX_REMOTE_BYTES = 5 * 1024 * 1024;
+
+/** Stable id for a feed URL so entries can be replaced atomically per source. */
+export function remoteSourceId(url) {
+  let h = 5381;
+  for (const ch of url) h = ((h << 5) + h + ch.charCodeAt(0)) | 0;
+  return 'remote:' + (h >>> 0).toString(36);
+}
+
+/** Create or clear the periodic alarm to match settings. */
+export async function scheduleRemoteAlarm() {
+  const { remoteList } = await getSettings();
+  await browser.alarms.clear(REMOTE_ALARM);
+  if (remoteList.enabled && remoteList.url) {
+    const period = Math.max(1, Number(remoteList.intervalHours) || 24) * 60;
+    await browser.alarms.create(REMOTE_ALARM, { periodInMinutes: period, delayInMinutes: 1 });
+  }
+}
+
+/** Fetch the feed and replace all entries from that source. */
+export async function updateRemoteList({ force = false } = {}) {
+  const { remoteList } = await getSettings();
+  if (!remoteList.url || (!remoteList.enabled && !force)) return { ok: false, error: 'Remote list is disabled' };
+  let url;
+  try {
+    url = new URL(remoteList.url);
+    if (!/^https?:$/.test(url.protocol)) throw new Error('Only http(s) URLs are allowed');
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+
+  const sourceId = remoteSourceId(url.href);
+  const sources = await getThreatSources();
+  const meta = { id: sourceId, name: url.hostname, url: url.href, lastUpdated: sources[sourceId]?.lastUpdated || 0, count: sources[sourceId]?.count || 0, error: '' };
+
+  try {
+    const res = await fetch(url.href, { cache: 'no-store', credentials: 'omit', redirect: 'follow' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const len = Number(res.headers.get('content-length') || 0);
+    if (len > MAX_REMOTE_BYTES) throw new Error('Feed larger than 5 MB');
+    const text = await res.text();
+    if (text.length > MAX_REMOTE_BYTES) throw new Error('Feed larger than 5 MB');
+
+    const { entries, errors } = parseImport(text, { source: sourceId });
+    const existing = await getThreatEntries();
+    const kept = existing.filter((e) => e.source !== sourceId);
+    // Manual/import entries win over remote duplicates.
+    const merged = dedupe([...kept, ...entries]);
+    await setThreatEntries(merged);
+    meta.lastUpdated = Date.now();
+    meta.count = merged.filter((e) => e.source === sourceId).length;
+    meta.skipped = errors.length;
+    sources[sourceId] = meta;
+    await setThreatSources(sources);
+    return { ok: true, count: meta.count, skipped: errors.length };
+  } catch (err) {
+    meta.error = err.message;
+    meta.lastAttempt = Date.now();
+    sources[sourceId] = meta;
+    await setThreatSources(sources);
+    return { ok: false, error: err.message };
+  }
+}

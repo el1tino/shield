@@ -1,0 +1,7 @@
+.wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.warn { max-width: 640px; width: 100%; border-top: 6px solid var(--ls-high); }
+.head { display: flex; gap: 16px; align-items: flex-start; }
+.head h1 { margin-bottom: 4px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 16px 0; }
+dt { font-weight: 600; color: var(--ls-text-3); }
+dd { margin: 0; word-break: break-all; }

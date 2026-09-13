@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Link Shield — Threat List</title>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="threatlist.css">
+</head>
+<body>
+  <header class="page-header">
+    <div class="brand"><img src="../icons/icon-48.png" alt=""><strong>Link Shield</strong><span class="muted">Threat list</span></div>
+    <nav class="nav">
+      <a href="../dashboard/dashboard.html">Dashboard</a>
+      <a href="threatlist.html" aria-current="page">Threat list</a>
+      <a href="../options/options.html">Options</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <p class="intro muted">Your own indicators of compromise. Any exact match is treated as <strong>maximum risk</strong>, overriding the heuristic score. Domain entries are also enforced at the network layer (declarativeNetRequest), so typed-in URLs and redirect chains are caught too. The whitelist still wins, so a false positive can always be silenced.</p>
+
+    <section class="grid">
+      <div class="card">
+        <h2>Add an entry</h2>
+        <form id="add-form" class="add-form">
+          <label><span>Indicator</span><input type="text" id="add-value" placeholder="evil.example, https://evil.example/login, billing@evil.example" required></label>
+          <div class="row">
+            <label><span>Type</span>
+              <select id="add-type"><option value="">Auto-detect</option><option value="domain">Domain</option><option value="url">Exact URL</option><option value="email">E-mail / sender domain</option></select>
+            </label>
+            <label><span>Category</span>
+              <select id="add-category"><option>phishing</option><option>malware</option><option>scam</option><option>spam</option><option>suspicious</option><option>other</option></select>
+            </label>
+          </div>
+          <label><span>Note</span><input type="text" id="add-note" placeholder="Where did you see it? Ticket number?"></label>
+          <button class="btn primary" type="submit">Add to threat list</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Bulk import</h2>
+        <p class="small muted">Paste newline-separated indicators (optionally <code>value,category,note</code>), CSV with a header row, JSON, or a hosts-file. Duplicates are skipped.</p>
+        <textarea id="import-text" spellcheck="false" placeholder="phish.example&#10;https://evil.example/login,phishing,seen in ticket 1234&#10;@spam-sender.example"></textarea>
+        <div class="btn-row">
+          <button class="btn primary" id="btn-import">Import pasted text</button>
+          <label class="btn">Upload .txt / .csv / .json <input type="file" id="import-file" accept=".txt,.csv,.json,text/plain,text/csv,application/json" hidden></label>
+        </div>
+        <p id="import-result" class="small"></p>
+      </div>
+
+      <div class="card">
+        <h2>Remote list (optional)</h2>
+        <p class="small muted">Off by default. When enabled, Link Shield fetches this single URL on the chosen interval — the <em>only</em> network request the extension ever makes. Same formats as bulk import.</p>
+        <label class="switch"><input type="checkbox" id="remote-enabled"> Enable periodic auto-update</label>
+        <label><span>List URL</span><input type="url" id="remote-url" placeholder="https://example.org/blocklist.txt"></label>
+        <label><span>Interval (hours)</span><input type="number" id="remote-interval" min="1" max="720" value="24"></label>
+        <div class="btn-row">
+          <button class="btn primary" id="btn-remote-save">Save</button>
+          <button class="btn" id="btn-remote-now">Check now</button>
+        </div>
+        <p id="remote-status" class="small"></p>
+      </div>
+
+      <div class="card">
+        <h2>Sources</h2>
+        <table id="sources"><thead><tr><th>Source</th><th>Entries</th><th>Last updated</th><th></th></tr></thead><tbody></tbody></table>
+        <div class="btn-row top-gap">
+          <button class="btn" id="btn-export-json">Export JSON</button>
+          <button class="btn" id="btn-export-csv">Export CSV</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="table-head">
+        <h2>Entries <span class="muted" id="entry-count"></span></h2>
+        <div class="filters">
+          <input type="search" id="filter" placeholder="Search value / note…">
+          <select id="filter-type"><option value="">All types</option><option value="domain">Domain</option><option value="url">URL</option><option value="email">E-mail</option></select>
+          <select id="filter-source"><option value="">All sources</option><option value="manual">Manual</option><option value="import">Imported</option><option value="remote">Remote</option></select>
+          <button class="btn danger sm" id="btn-remove-selected" disabled>Remove selected</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table id="entries">
+          <thead><tr><th><input type="checkbox" id="select-all" aria-label="Select all"></th><th data-sort="value">Value</th><th data-sort="type">Type</th><th data-sort="category">Category</th><th>Note</th><th data-sort="source">Source</th><th data-sort="addedAt">Added</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p id="entries-empty" class="muted">No entries yet.</p>
+    </section>
+  </main>
+  <script src="threatlist.js"></script>
+</body>
+</html>

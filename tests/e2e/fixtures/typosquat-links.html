@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Your account needs attention</title></head>
+<body>
+  <h1>Inbox</h1>
+  <p>Suspicious outbound links (never actually navigated by the tests):</p>
+  <ul>
+    <li><a id="typo" href="http://paypa1.com/login">Confirm your PayPal account</a></li>
+    <li><a id="homograph" href="https://раypal.com/">https://paypal.com/</a></li>
+    <li><a id="ip" href="http://192.168.1.5/admin">Router admin</a></li>
+    <li><a id="chain" href="https://secure.login.account.microsoft.verify-user.top/x">Verify Microsoft account</a></li>
+    <li><a id="mismatch" href="https://evil-collector.example/x">https://www.chase.com/login</a></li>
+    <li><a id="at" href="https://www.apple.com@evil.example/">Apple ID</a></li>
+    <li><a id="safe" href="https://www.paypal.com/signin">Real PayPal login</a></li>
+  </ul>
+  <div id="dynamic"></div>
+  <script>
+    // Simulate webmail rendering more content later (MutationObserver path).
+    setTimeout(() => {
+      const a = document.createElement('a');
+      a.id = 'late';
+      a.href = 'https://netflix-billing-update.xyz/account';
+      a.textContent = 'Update Netflix billing';
+      document.getElementById('dynamic').append(a);
+    }, 300);
+  </script>
+</body>
+</html>

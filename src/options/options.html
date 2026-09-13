@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Link Shield — Options</title>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <header class="page-header">
+    <div class="brand"><img src="../icons/icon-48.png" alt=""><strong>Link Shield</strong><span class="muted">Options</span></div>
+    <nav class="nav">
+      <a href="../dashboard/dashboard.html">Dashboard</a>
+      <a href="../threatlist/threatlist.html">Threat list</a>
+      <a href="options.html" aria-current="page">Options</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <h2>Detection</h2>
+      <label class="field">
+        <span>Sensitivity</span>
+        <select id="sensitivity">
+          <option value="low">Low — only flag strong signals (fewer false positives)</option>
+          <option value="medium">Medium — recommended</option>
+          <option value="high">High — flag weak signals too</option>
+        </select>
+        <small class="muted">Sets the score thresholds for <em>suspicious / high / critical</em>. Medium = 30 / 60 / 80.</small>
+      </label>
+      <label class="switch"><input type="checkbox" id="showBadges"> Show warning badges next to flagged links</label>
+      <label class="switch"><input type="checkbox" id="showInterstitial"> Show a click-through interstitial before opening risky links</label>
+      <label class="field indent">
+        <span>Interstitial from level</span>
+        <select id="interstitialLevel">
+          <option value="suspicious">Suspicious and above</option>
+          <option value="high">High and above</option>
+          <option value="critical">Critical only</option>
+        </select>
+      </label>
+      <label class="switch"><input type="checkbox" id="showPageBanner"> Show the page-level banner when a page itself looks like phishing</label>
+      <label class="field indent">
+        <span>Banner from level</span>
+        <select id="pageBannerLevel">
+          <option value="suspicious">Suspicious and above</option>
+          <option value="high">High and above</option>
+          <option value="critical">Critical only</option>
+        </select>
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>Permissions</h2>
+      <p id="perm-status" class="muted">Checking…</p>
+      <div class="btn-row">
+        <button class="btn primary" id="btn-grant">Enable always-on protection (all sites)</button>
+        <button class="btn" id="btn-revoke">Revert to on-demand mode</button>
+      </div>
+      <p class="small muted">Link Shield ships with only <code>activeTab</code> + <code>scripting</code>. Always-on mode asks for the optional <code>&lt;all_urls&gt;</code> host permission so every page is scanned automatically and threat-list domains can be redirected to the warning page.</p>
+    </section>
+
+    <section class="card">
+      <h2>Whitelist</h2>
+      <p class="small muted">Trusted domains (one per line, subdomains included). The whitelist overrides both heuristics and the threat list.</p>
+      <textarea id="whitelist" spellcheck="false" placeholder="example.com&#10;intranet.corp"></textarea>
+    </section>
+
+    <section class="card">
+      <h2>Lists used by heuristics</h2>
+      <label class="field"><span>High-abuse TLDs (comma separated)</span><textarea id="suspiciousTlds" spellcheck="false" rows="3"></textarea></label>
+      <label class="field"><span>URL shorteners (comma separated)</span><textarea id="shorteners" spellcheck="false" rows="3"></textarea></label>
+      <button class="btn sm" id="btn-reset-lists">Reset lists to defaults</button>
+    </section>
+
+    <section class="card">
+      <h2>History &amp; data</h2>
+      <label class="switch"><input type="checkbox" id="historyEnabled"> Keep a local history of flagged events (powers the dashboard)</label>
+      <p class="small muted">History is capped at 2,000 events and stored only in this browser profile. Clean scans are counted, never stored.</p>
+      <div class="btn-row">
+        <button class="btn" id="btn-export-json">Export history (JSON)</button>
+        <button class="btn" id="btn-export-csv">Export history (CSV)</button>
+        <button class="btn danger" id="btn-clear">Clear history &amp; statistics</button>
+      </div>
+    </section>
+
+    <div class="save-bar">
+      <span id="save-status" class="muted small"></span>
+      <button class="btn primary" id="btn-save">Save changes</button>
+    </div>
+  </main>
+  <script src="options.js"></script>
+</body>
+</html>

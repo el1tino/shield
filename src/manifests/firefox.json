@@ -1,0 +1,15 @@
+{
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "optional_permissions": ["<all_urls>"],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "link-shield@el1tino.github.io",
+      "strict_min_version": "113.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  }
+}

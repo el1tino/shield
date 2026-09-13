@@ -1,0 +1,118 @@
+/**
+ * Tiny dependency-free SVG charts. Colours come from CSS variables so they
+ * follow the light/dark theme automatically.
+ */
+const NS = 'http://www.w3.org/2000/svg';
+
+function svgEl(tag, attrs = {}, children = []) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  for (const c of children) n.append(c);
+  return n;
+}
+function textEl(x, y, str, attrs = {}) {
+  const t = svgEl('text', { x, y, fill: 'var(--ls-text-3)', 'font-size': 11, 'font-family': 'var(--ls-font)', ...attrs });
+  t.textContent = str;
+  return t;
+}
+
+/** Legend entry built from DOM nodes (no innerHTML, keeps AMO's linter happy). */
+function legendItem(color, label, value) {
+  const item = document.createElement('span');
+  const swatch = document.createElement('i');
+  swatch.style.background = color;
+  item.append(swatch, label);
+  if (value !== undefined) {
+    const b = document.createElement('b');
+    b.textContent = ` ${value}`;
+    item.append(b);
+  }
+  return item;
+}
+
+/**
+ * Multi-series line chart.
+ * @param {HTMLElement} container
+ * @param {{labels:string[], series:Array<{name:string,color:string,values:number[]}>}} data
+ */
+export function lineChart(container, data) {
+  container.replaceChildren();
+  const W = Math.max(320, container.clientWidth || 600), H = 220;
+  const pad = { l: 36, r: 12, t: 16, b: 28 };
+  const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const max = Math.max(1, ...data.series.flatMap((s) => s.values));
+  const n = data.labels.length;
+  const x = (i) => pad.l + (n <= 1 ? iw / 2 : (i / (n - 1)) * iw);
+  const y = (v) => pad.t + ih - (v / max) * ih;
+
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img', 'aria-label': 'Trend of scans and flags over time' });
+  const ticks = 4;
+  for (let t = 0; t <= ticks; t++) {
+    const v = Math.round((max / ticks) * t);
+    svg.append(svgEl('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), stroke: 'var(--ls-grid)', 'stroke-width': 1 }));
+    svg.append(textEl(pad.l - 6, y(v) + 4, String(v), { 'text-anchor': 'end' }));
+  }
+  const step = Math.ceil(n / 7);
+  data.labels.forEach((lab, i) => { if (i % step === 0 || i === n - 1) svg.append(textEl(x(i), H - 8, lab, { 'text-anchor': 'middle' })); });
+
+  for (const s of data.series) {
+    const pts = s.values.map((v, i) => `${x(i)},${y(v)}`);
+    const path = svgEl('path', { d: 'M' + pts.join(' L'), fill: 'none', stroke: s.color, 'stroke-width': 2.2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+    svg.append(path);
+    const area = svgEl('path', { d: `M${x(0)},${y(0)} L` + pts.join(' L') + ` L${x(n - 1)},${y(0)} Z`, fill: s.color, opacity: 0.08 });
+    svg.append(area);
+    s.values.forEach((v, i) => {
+      const c = svgEl('circle', { cx: x(i), cy: y(v), r: 3, fill: s.color });
+      c.append(svgEl('title', {}, [document.createTextNode(`${data.labels[i]}: ${v} ${s.name}`)]));
+      svg.append(c);
+    });
+  }
+  container.append(svg);
+  const legend = document.createElement('div');
+  legend.className = 'legend';
+  for (const s of data.series) legend.append(legendItem(s.color, s.name));
+  container.append(legend);
+}
+
+/** Horizontal bar chart: [{label, value, color}] */
+export function barChart(container, items, { maxBars = 10 } = {}) {
+  container.replaceChildren();
+  const rows = items.slice(0, maxBars);
+  if (!rows.length) { container.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'No data yet.' })); return; }
+  const W = Math.max(320, container.clientWidth || 600), rowH = 26, labelW = Math.min(300, W * 0.48);
+  const H = rows.length * rowH + 8;
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img', 'aria-label': 'Breakdown' });
+  rows.forEach((r, i) => {
+    const y = i * rowH + 4;
+    const w = ((W - labelW - 50) * r.value) / max;
+    svg.append(textEl(labelW - 8, y + 16, r.label, { 'text-anchor': 'end', fill: 'var(--ls-text-2)' }));
+    const rect = svgEl('rect', { x: labelW, y: y + 4, width: Math.max(2, w), height: rowH - 10, rx: 4, fill: r.color || 'var(--ls-chart-1)' });
+    rect.append(svgEl('title', {}, [document.createTextNode(`${r.label}: ${r.value}`)]));
+    svg.append(rect);
+    svg.append(textEl(labelW + Math.max(2, w) + 6, y + 16, String(r.value), { fill: 'var(--ls-text)' , 'font-weight': 600 }));
+  });
+  container.append(svg);
+}
+
+/** Stacked single bar (risk breakdown). segments: [{label, value, color}] */
+export function stackedBar(container, segments) {
+  container.replaceChildren();
+  const total = segments.reduce((s, x) => s + x.value, 0);
+  const bar = document.createElement('div');
+  bar.className = 'stacked';
+  const legend = document.createElement('div');
+  legend.className = 'legend';
+  for (const s of segments) {
+    if (total) {
+      const seg = document.createElement('span');
+      seg.style.width = `${(s.value / total) * 100}%`;
+      seg.style.background = s.color;
+      seg.title = `${s.label}: ${s.value}`;
+      bar.append(seg);
+    }
+    legend.append(legendItem(s.color, s.label, s.value));
+  }
+  if (!total) bar.classList.add('empty');
+  container.append(bar, legend);
+}
