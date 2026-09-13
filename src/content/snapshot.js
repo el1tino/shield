@@ -1,0 +1,111 @@
+/**
+ * Builds the DOM-independent `PageSnapshot` consumed by engine/pageSignals.js.
+ * This is the only file that knows how page-level signals are *collected*;
+ * how they are *scored* lives in the engine.
+ */
+
+const BRAND_META = ['og:site_name', 'application-name', 'apple-mobile-web-app-title', 'og:title', 'description', 'og:description'];
+
+function text(node, max = 120) {
+  return (node?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/** Password forms + orphan password fields. */
+export function collectForms(doc = document) {
+  const forms = [];
+  const seenForms = new Set();
+  for (const input of doc.querySelectorAll('input[type="password"]')) {
+    const form = input.form || input.closest('form');
+    if (form) {
+      if (seenForms.has(form)) continue;
+      seenForms.add(form);
+      // getAttribute: `form.action` can be shadowed by an <input name="action">.
+      forms.push({ action: form.getAttribute('action') || '', hasPassword: true, method: (form.getAttribute('method') || 'get').toLowerCase() });
+    } else {
+      forms.push({ action: '', hasPassword: true, method: 'js' });
+    }
+  }
+  return forms;
+}
+
+export function collectMeta(doc = document) {
+  const meta = {};
+  for (const name of BRAND_META) {
+    const el = doc.querySelector(`meta[property="${name}"], meta[name="${name}"]`);
+    if (el?.content) meta[name] = el.content.slice(0, 200);
+  }
+  return meta;
+}
+
+/** Alt text of logo-ish images and aria-labels of header links. */
+export function collectLogoAlts(doc = document) {
+  const out = new Set();
+  const selectors = [
+    'header img[alt]', 'nav img[alt]', 'img[alt][src*="logo" i]', 'img[alt][class*="logo" i]', 'img[alt][id*="logo" i]',
+    '[class*="logo" i] img[alt]', '[id*="logo" i] img[alt]', 'a[aria-label][href="/"]', 'header a[aria-label]', 'svg[aria-label]', 'img[alt][class*="brand" i]',
+  ];
+  for (const sel of selectors) {
+    for (const el of doc.querySelectorAll(sel)) {
+      const v = (el.getAttribute('alt') || el.getAttribute('aria-label') || '').trim();
+      if (v) out.add(v.slice(0, 120));
+      if (out.size > 12) return [...out];
+    }
+  }
+  // First three images on the page are usually the masthead.
+  for (const img of [...doc.images].slice(0, 3)) if (img.alt?.trim()) out.add(img.alt.trim().slice(0, 120));
+  return [...out];
+}
+
+export function collectHeadings(doc = document) {
+  return [...doc.querySelectorAll('h1, h2')].slice(0, 6).map((h) => text(h)).filter(Boolean);
+}
+
+/**
+ * Detect inspection-blocking handlers by dispatching *cancelable synthetic*
+ * events. Synthetic events run the page's listeners but never trigger the
+ * browser's default action, so the user sees nothing. A listener calling
+ * `preventDefault()` flips `defaultPrevented`, which is what we read.
+ */
+export function detectInspectionBlocking(doc = document) {
+  const target = doc.body || doc.documentElement;
+  if (!target) return { contextMenuBlocked: false, keydownBlocked: false };
+
+  let contextMenuBlocked = false;
+  try {
+    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    contextMenuBlocked = !target.dispatchEvent(ev);
+  } catch { /* ignore */ }
+  if (!contextMenuBlocked) {
+    contextMenuBlocked = target.hasAttribute('oncontextmenu') || doc.documentElement.hasAttribute('oncontextmenu');
+  }
+
+  let keydownBlocked = false;
+  const active = doc.activeElement;
+  const inEditable = active && (active.isContentEditable || /^(input|textarea|select)$/i.test(active.tagName));
+  if (!inEditable) {
+    const combos = [
+      { key: 'F12', code: 'F12', keyCode: 123 },
+      { key: 'u', code: 'KeyU', keyCode: 85, ctrlKey: true },
+      { key: 'I', code: 'KeyI', keyCode: 73, ctrlKey: true, shiftKey: true },
+    ];
+    for (const c of combos) {
+      try {
+        const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...c });
+        if (!target.dispatchEvent(ev)) { keydownBlocked = true; break; }
+      } catch { /* ignore */ }
+    }
+  }
+  return { contextMenuBlocked, keydownBlocked };
+}
+
+export function buildSnapshot(doc = document) {
+  return {
+    url: doc.location.href,
+    title: doc.title || '',
+    meta: collectMeta(doc),
+    logoAlts: collectLogoAlts(doc),
+    headings: collectHeadings(doc),
+    forms: collectForms(doc),
+    ...detectInspectionBlocking(doc),
+  };
+}

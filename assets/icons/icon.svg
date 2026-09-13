@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Link Shield icon: a shield in the brand blue with a white chain-link glyph.
+       Palette matches src/shared/theme.css (--ls-brand #2563eb, --ls-brand-deep #1e3a8a). -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b82f6"/>
+      <stop offset="1" stop-color="#1e3a8a"/>
+    </linearGradient>
+  </defs>
+  <path d="M64 6 L112 24 V60 C112 90 92 112 64 122 C36 112 16 90 16 60 V24 Z" fill="url(#g)" stroke="#0f172a" stroke-opacity="0.25" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M64 14 L104 29 V60 C104 85 88 104 64 113 C40 104 24 85 24 60 V29 Z" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="3" stroke-linejoin="round"/>
+  <!-- chain link -->
+  <g fill="none" stroke="#ffffff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M56 74 L50 80 a14 14 0 0 1 -20 -20 l12 -12 a14 14 0 0 1 20 0"/>
+    <path d="M72 54 L78 48 a14 14 0 0 1 20 20 l-12 12 a14 14 0 0 1 -20 0"/>
+    <path d="M54 74 L74 54"/>
+  </g>
+</svg>

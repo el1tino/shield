@@ -1,0 +1,203 @@
+/**
+ * URL helpers for the heuristic engine. DOM-independent: relies only on the
+ * WHATWG `URL` global, which exists in browsers, service workers and Node.
+ */
+
+/**
+ * Second-level "public suffixes" that behave like TLDs (co.uk, com.au…).
+ * A full Public Suffix List would be ~250 KB; this abbreviated list covers
+ * the suffixes users actually encounter and keeps the bundle small. It only
+ * affects *where we split* a hostname, never whether it is flagged.
+ */
+const MULTI_LABEL_SUFFIXES = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'ltd.uk', 'plc.uk', 'net.uk',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+  'co.nz', 'org.nz', 'net.nz', 'govt.nz',
+  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
+  'com.br', 'net.br', 'org.br', 'gov.br',
+  'co.in', 'net.in', 'org.in', 'gov.in', 'ac.in',
+  'co.za', 'org.za', 'gov.za', 'ac.za',
+  'com.mx', 'com.ar', 'com.co', 'com.tr', 'com.cn', 'com.hk', 'com.sg', 'com.my',
+  'com.tw', 'com.ua', 'com.pl', 'com.ng', 'com.ph', 'com.vn', 'com.eg', 'com.sa',
+  'co.kr', 'co.id', 'co.il', 'co.th', 'co.ke',
+  'gov.au', 'gov.cn', 'gov.in',
+  'github.io', 'gitlab.io', 'pages.dev', 'vercel.app', 'netlify.app',
+  'herokuapp.com', 'web.app', 'firebaseapp.com', 'azurewebsites.net',
+  'cloudfront.net', 'amazonaws.com', 'blogspot.com', 'wordpress.com',
+  'weebly.com', 'wixsite.com', 'workers.dev', 'r2.dev', 'glitch.me',
+]);
+
+/**
+ * Parse a href that may be relative, protocol-relative, or garbage.
+ * @param {string} href
+ * @param {string} [base] page URL used to resolve relative links
+ * @returns {URL|null}
+ */
+export function parseUrl(href, base) {
+  if (typeof href !== 'string') return null;
+  const trimmed = href.trim();
+  if (!trimmed) return null;
+  try {
+    return base ? new URL(trimmed, base) : new URL(trimmed);
+  } catch {
+    return null;
+  }
+}
+
+/** Schemes we analyse. Everything else (javascript:, tel:, data:) is skipped. */
+export function isAnalysableScheme(url) {
+  return url && (url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:');
+}
+
+/** IPv4 dotted quad, IPv4 in brackets is not valid; IPv6 is bracketed by URL parser. */
+const IPV4_RE = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+
+export function isIpLiteral(hostname) {
+  if (!hostname) return false;
+  if (hostname.startsWith('[') && hostname.endsWith(']')) return true; // IPv6
+  if (IPV4_RE.test(hostname)) return true;
+  // Chrome/Firefox also accept decimal / hex / octal forms: URL normalises them
+  // to dotted quads, so the regex above is sufficient after parsing.
+  return false;
+}
+
+/** Loopback / link-local / private hosts: dev servers, routers, intranets. */
+export function isLocalHost(hostname) {
+  if (!hostname) return false;
+  const h = hostname.toLowerCase();
+  return h === 'localhost' || h.endsWith('.localhost') || h === '[::1]'
+    || h === '127.0.0.1' || h.startsWith('127.') || h.endsWith('.local');
+}
+
+export function isPrivateIp(hostname) {
+  if (!IPV4_RE.test(hostname)) return false;
+  const [a, b] = hostname.split('.').map(Number);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a === 127 || (a === 169 && b === 254);
+}
+
+/**
+ * Split hostname into { labels, tld, registrable, subdomains }.
+ *   secure.login.paypal.com.evil.co.uk
+ *   -> registrable "evil.co.uk", tld "co.uk", subdomains ["secure","login","paypal","com"]
+ */
+export function splitHostname(hostname) {
+  const h = (hostname || '').toLowerCase().replace(/\.$/, '');
+  const labels = h.split('.').filter(Boolean);
+  if (labels.length < 2 || isIpLiteral(h)) {
+    return { labels, tld: '', registrable: h, registrableLabel: h, subdomains: [] };
+  }
+  const lastTwo = labels.slice(-2).join('.');
+  let suffixLen = 1;
+  if (MULTI_LABEL_SUFFIXES.has(lastTwo) && labels.length > 2) suffixLen = 2;
+  const tld = labels.slice(-suffixLen).join('.');
+  const registrable = labels.slice(-(suffixLen + 1)).join('.');
+  const registrableLabel = labels[labels.length - suffixLen - 1] || '';
+  const subdomains = labels.slice(0, labels.length - suffixLen - 1);
+  return { labels, tld, registrable, registrableLabel, subdomains };
+}
+
+/** True if `hostname` is `domain` or a subdomain of it. */
+export function hostMatchesDomain(hostname, domain) {
+  if (!hostname || !domain) return false;
+  const h = hostname.toLowerCase();
+  const d = domain.toLowerCase();
+  return h === d || h.endsWith('.' + d);
+}
+
+/* -------------------------------------------------------------------------
+ * Punycode (RFC 3492) decoder. Browsers expose no API to *decode* IDN labels
+ * from a content script (URL.hostname always returns the ASCII form), so we
+ * carry a compact decoder to show the user what the domain really looks like.
+ * ---------------------------------------------------------------------- */
+const BASE = 36, TMIN = 1, TMAX = 26, SKEW = 38, DAMP = 700, INITIAL_BIAS = 72, INITIAL_N = 128;
+
+function adapt(delta, numPoints, firstTime) {
+  let k = 0;
+  delta = firstTime ? Math.floor(delta / DAMP) : delta >> 1;
+  delta += Math.floor(delta / numPoints);
+  for (; delta > ((BASE - TMIN) * TMAX) >> 1; k += BASE) delta = Math.floor(delta / (BASE - TMIN));
+  return Math.floor(k + ((BASE - TMIN + 1) * delta) / (delta + SKEW));
+}
+
+function basicToDigit(cp) {
+  if (cp >= 48 && cp <= 57) return cp - 22;   // 0-9 -> 26..35
+  if (cp >= 65 && cp <= 90) return cp - 65;   // A-Z -> 0..25
+  if (cp >= 97 && cp <= 122) return cp - 97;  // a-z -> 0..25
+  return BASE;                                // invalid
+}
+
+/** Decode a single punycode label body (without the "xn--" prefix). */
+export function punycodeDecode(input) {
+  const output = [];
+  let basic = input.lastIndexOf('-');
+  if (basic < 0) basic = 0;
+  for (let j = 0; j < basic; ++j) {
+    if (input.charCodeAt(j) >= 0x80) throw new RangeError('Illegal input');
+    output.push(input.charCodeAt(j));
+  }
+  let n = INITIAL_N, bias = INITIAL_BIAS, i = 0;
+  for (let index = basic > 0 ? basic + 1 : 0; index < input.length;) {
+    const oldi = i;
+    for (let w = 1, k = BASE; ; k += BASE) {
+      if (index >= input.length) throw new RangeError('Invalid input');
+      const digit = basicToDigit(input.charCodeAt(index++));
+      if (digit >= BASE) throw new RangeError('Invalid input');
+      i += digit * w;
+      const t = k <= bias ? TMIN : k >= bias + TMAX ? TMAX : k - bias;
+      if (digit < t) break;
+      w *= BASE - t;
+    }
+    const out = output.length + 1;
+    bias = adapt(i - oldi, out, oldi === 0);
+    n += Math.floor(i / out);
+    i %= out;
+    output.splice(i++, 0, n);
+  }
+  return String.fromCodePoint(...output);
+}
+
+/** Decode every "xn--" label of a hostname. Returns the hostname unchanged if not IDN. */
+export function toUnicodeHostname(hostname) {
+  if (!hostname || !hostname.includes('xn--')) return hostname;
+  return hostname.split('.').map((label) => {
+    if (!label.toLowerCase().startsWith('xn--')) return label;
+    try { return punycodeDecode(label.slice(4)); } catch { return label; }
+  }).join('.');
+}
+
+export function isIdnHostname(hostname) {
+  return typeof hostname === 'string' && /(^|\.)xn--/i.test(hostname);
+}
+
+/**
+ * Extract the first thing that looks like a URL or a domain from free text
+ * (anchor text such as "https://www.paypal.com/login" or "chase.com").
+ * @returns {string|null} hostname in lower case, or null
+ */
+const TEXT_URL_RE = /(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9\u00a1-\uffff-]+\.)+(?:[a-z\u00a1-\uffff]{2,}))(?:[/:?#]|$|\s)/i;
+
+export function extractHostnameFromText(text) {
+  if (!text) return null;
+  const m = String(text).trim().match(TEXT_URL_RE);
+  if (!m) return null;
+  const candidate = m[1].toLowerCase().replace(/\.$/, '');
+  // Reject things like "e.g." or version numbers "v1.2".
+  if (!/^[a-z0-9\u00a1-\uffff-]+(\.[a-z0-9\u00a1-\uffff-]+)+$/.test(candidate)) return null;
+  const tld = candidate.split('.').pop();
+  if (!/^[a-z\u00a1-\uffff]{2,}$/.test(tld)) return null;
+  try {
+    return new URL('http://' + candidate).hostname;
+  } catch {
+    return null;
+  }
+}
+
+/** Canonical form for exact-URL threat list matching. */
+export function normalizeUrl(input) {
+  const u = parseUrl(input);
+  if (!u) return String(input || '').trim().toLowerCase();
+  u.hash = '';
+  let s = u.href.toLowerCase();
+  if (s.endsWith('/')) s = s.slice(0, -1);
+  return s;
+}

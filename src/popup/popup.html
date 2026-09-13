@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Link Shield</title>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="popup-header">
+    <div class="brand"><img src="../icons/icon-32.png" alt=""><strong>Link Shield</strong></div>
+    <label class="switch small" title="Enable or disable Link Shield on this site">
+      <input type="checkbox" id="site-toggle" checked>
+      <span id="site-toggle-label">Protecting this site</span>
+    </label>
+  </header>
+
+  <main>
+    <section id="permission-card" class="card notice" hidden>
+      <strong>On-demand mode.</strong>
+      <p class="small muted">Link Shield only scans a page when you ask it to. Grant access to all sites to scan every page automatically and to redirect blocked domains to a warning page.</p>
+      <div class="btn-row">
+        <button class="btn primary sm" id="btn-enable-always">Enable always-on protection</button>
+        <button class="btn sm" id="btn-scan-now">Scan this page</button>
+      </div>
+    </section>
+
+    <section id="page-banner" class="card page-banner" hidden>
+      <div class="page-banner-head">
+        <span class="pill" id="page-level"></span>
+        <strong>This page looks like a phishing site</strong>
+      </div>
+      <p class="small" id="page-source"></p>
+      <ul class="reasons small" id="page-reasons"></ul>
+    </section>
+
+    <section class="card summary">
+      <div class="site-line"><span class="muted small">Current page</span><div id="site-host" class="mono">—</div></div>
+      <div class="counts">
+        <div><strong id="count-scanned">0</strong><span class="small muted">links scanned</span></div>
+        <div><strong id="count-flagged">0</strong><span class="small muted">flagged</span></div>
+        <div><strong id="count-blocked">0</strong><span class="small muted">threat list</span></div>
+      </div>
+      <p class="small muted" id="status-line">Waiting for scan results…</p>
+    </section>
+
+    <section class="card">
+      <h2>Flagged links</h2>
+      <ul id="flagged-list" class="flagged"></ul>
+      <p class="small muted" id="flagged-empty">No flagged links on this page.</p>
+    </section>
+  </main>
+
+  <footer class="popup-footer">
+    <button class="btn sm" id="btn-dashboard">Dashboard</button>
+    <button class="btn sm" id="btn-threats">Threat list</button>
+    <button class="btn sm" id="btn-options">Options</button>
+    <button class="btn sm" id="btn-rescan" title="Re-run the scan on this page">↻</button>
+  </footer>
+  <script src="popup.js"></script>
+</body>
+</html>

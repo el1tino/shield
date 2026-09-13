@@ -1,0 +1,144 @@
+/**
+ * Storage layer. All persistent state lives in `browser.storage.local` so the
+ * MV3 service worker can be killed and restarted at any time without losing
+ * anything. Per-tab volatile state uses `storage.session` where available.
+ *
+ * Everything is local to the browser profile. Nothing here talks to the
+ * network (the only network access in the extension is the opt-in remote
+ * threat feed in background/remoteList.js).
+ */
+import browser from 'webextension-polyfill';
+import { DEFAULT_SUSPICIOUS_TLDS, DEFAULT_SHORTENERS } from '../engine/constants.js';
+
+export const KEYS = {
+  SETTINGS: 'settings',
+  WHITELIST: 'whitelist',
+  THREAT_ENTRIES: 'threatEntries',
+  THREAT_SOURCES: 'threatSources',   // { [sourceId]: { id, name, url, lastUpdated, count, error } }
+  HISTORY: 'history',
+  DAILY: 'dailyStats',               // { 'YYYY-MM-DD': { scanned, flagged, threat, heuristic, page } }
+  SITE_DISABLED: 'siteDisabled',     // string[] of hostnames
+  TEMP_ALLOW: 'tempAllow',           // { [domain]: expiresAt }
+};
+
+export const HISTORY_CAP = 2000;
+export const DAILY_RETENTION_DAYS = 90;
+
+export const DEFAULT_SETTINGS = {
+  sensitivity: 'medium',            // low | medium | high
+  showBadges: true,
+  showInterstitial: true,
+  interstitialLevel: 'high',        // minimum level that triggers the click-through interstitial
+  showPageBanner: true,
+  pageBannerLevel: 'high',
+  suspiciousTlds: DEFAULT_SUSPICIOUS_TLDS,
+  shorteners: DEFAULT_SHORTENERS,
+  remoteList: { enabled: false, url: '', intervalHours: 24 },
+  historyEnabled: true,
+};
+
+const local = browser.storage.local;
+const session = browser.storage.session || null;
+
+export async function get(key, fallback) {
+  const res = await local.get(key);
+  return res[key] === undefined ? fallback : res[key];
+}
+
+export async function set(key, value) {
+  await local.set({ [key]: value });
+}
+
+export async function getSettings() {
+  const s = await get(KEYS.SETTINGS, {});
+  return { ...DEFAULT_SETTINGS, ...s, remoteList: { ...DEFAULT_SETTINGS.remoteList, ...(s.remoteList || {}) } };
+}
+
+export async function setSettings(patch) {
+  const current = await getSettings();
+  const next = { ...current, ...patch };
+  await set(KEYS.SETTINGS, next);
+  return next;
+}
+
+export const getWhitelist = () => get(KEYS.WHITELIST, []);
+export const setWhitelist = (list) => set(KEYS.WHITELIST, [...new Set(list.map((d) => d.toLowerCase().trim()).filter(Boolean))]);
+
+export const getThreatEntries = () => get(KEYS.THREAT_ENTRIES, []);
+export const setThreatEntries = (entries) => set(KEYS.THREAT_ENTRIES, entries);
+export const getThreatSources = () => get(KEYS.THREAT_SOURCES, {});
+export const setThreatSources = (s) => set(KEYS.THREAT_SOURCES, s);
+
+export const getSiteDisabled = () => get(KEYS.SITE_DISABLED, []);
+export const setSiteDisabled = (list) => set(KEYS.SITE_DISABLED, list);
+
+export const getTempAllow = () => get(KEYS.TEMP_ALLOW, {});
+export const setTempAllow = (map) => set(KEYS.TEMP_ALLOW, map);
+
+/* ----------------------------------------------------------- history */
+
+/** Append scan events, rotating the oldest beyond HISTORY_CAP. */
+export async function appendHistory(events) {
+  if (!events.length) return;
+  const history = await get(KEYS.HISTORY, []);
+  const next = history.concat(events);
+  if (next.length > HISTORY_CAP) next.splice(0, next.length - HISTORY_CAP);
+  await set(KEYS.HISTORY, next);
+}
+
+export const getHistory = () => get(KEYS.HISTORY, []);
+export const clearHistory = () => set(KEYS.HISTORY, []);
+
+export async function updateHistoryWhere(pred, patch) {
+  const history = await get(KEYS.HISTORY, []);
+  let changed = false;
+  for (const h of history) if (pred(h)) { Object.assign(h, patch); changed = true; }
+  if (changed) await set(KEYS.HISTORY, history);
+}
+
+/* ------------------------------------------------------------- daily */
+
+export function dayKey(ts = Date.now()) {
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+/** Daily aggregates survive history rotation so trend charts stay accurate. */
+export async function bumpDaily({ scanned = 0, flagged = 0, threat = 0, heuristic = 0, page = 0 }) {
+  const daily = await get(KEYS.DAILY, {});
+  const k = dayKey();
+  const d = daily[k] || { scanned: 0, flagged: 0, threat: 0, heuristic: 0, page: 0 };
+  d.scanned += scanned; d.flagged += flagged; d.threat += threat; d.heuristic += heuristic; d.page += page;
+  daily[k] = d;
+  // rotate
+  const cutoff = dayKey(Date.now() - DAILY_RETENTION_DAYS * 86400000);
+  for (const key of Object.keys(daily)) if (key < cutoff) delete daily[key];
+  await set(KEYS.DAILY, daily);
+}
+
+export const getDaily = () => get(KEYS.DAILY, {});
+export const clearDaily = () => set(KEYS.DAILY, {});
+
+/* --------------------------------------------------------- tab state */
+
+const TAB_PREFIX = 'tab:';
+
+export async function getTabState(tabId) {
+  const store = session || local;
+  const res = await store.get(TAB_PREFIX + tabId);
+  return res[TAB_PREFIX + tabId] || null;
+}
+
+export async function setTabState(tabId, state) {
+  const store = session || local;
+  await store.set({ [TAB_PREFIX + tabId]: state });
+}
+
+export async function clearTabState(tabId) {
+  const store = session || local;
+  await store.remove(TAB_PREFIX + tabId);
+}
+
+/** Watch for changes (used by extension pages to live-refresh). */
+export function onChanged(handler) {
+  browser.storage.onChanged.addListener(handler);
+}
