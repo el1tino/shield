@@ -5,6 +5,10 @@ import { $, el, send, openExtensionPage, levelColorClass, truncate } from '../sh
 
 let tab = null;
 let hostname = '';
+let showAllPageReasons = false;
+
+const PAGE_REASONS_SHOWN = 4;
+const levelName = (level) => (level ? level[0].toUpperCase() + level.slice(1) : '');
 
 async function currentTab() {
   const [t] = await browser.tabs.query({ active: true, currentWindow: true });
@@ -15,28 +19,41 @@ function renderPage(page) {
   const card = $('#page-banner');
   if (!page || !page.flagged) { card.hidden = true; return; }
   card.hidden = false;
-  const pill = $('#page-level');
-  pill.textContent = `${page.level} · ${page.score}`;
-  pill.className = `pill ${levelColorClass(page.level)}`;
+  card.className = `card verdict ${levelColorClass(page.level)}`;
+  $('#page-score').textContent = page.score;
+  $('#page-level').textContent = `${levelName(page.level)} risk`;
   $('#page-source').textContent = SOURCE_LABELS[page.source] || page.source;
-  const ul = $('#page-reasons');
-  ul.replaceChildren(...page.reasons.map((r) => el('li', {}, [el('strong', { text: r.label }), r.detail ? ` — ${r.detail}` : ''])));
+  const reasons = showAllPageReasons ? page.reasons : page.reasons.slice(0, PAGE_REASONS_SHOWN);
+  $('#page-reasons').replaceChildren(...reasons.map((r) => el('li', {}, [
+    el('strong', { text: r.label }),
+    r.detail ? el('span', { text: r.detail }) : null,
+  ])));
+  const hiddenCount = page.reasons.length - PAGE_REASONS_SHOWN;
+  const more = $('#page-more');
+  more.hidden = hiddenCount <= 0;
+  more.textContent = showAllPageReasons ? 'Show fewer' : `Show ${hiddenCount} more signal${hiddenCount === 1 ? '' : 's'}`;
 }
 
-function renderFlagged(flagged) {
+function renderFlagged(flagged, scanned) {
   const list = $('#flagged-list');
   list.replaceChildren(...flagged
     .sort((a, b) => b.score - a.score)
-    .map((f) => el('li', {}, [
+    .map((f) => el('li', { class: levelColorClass(f.level) }, [
       el('div', { class: 'row' }, [
-        el('span', { class: 'text', text: truncate(f.text || f.unicodeHostname || f.hostname, 48) }),
-        el('span', { class: `pill ${levelColorClass(f.level)}`, text: `${f.level} · ${f.score}` }),
+        el('span', { class: 'text', title: f.text || '', text: truncate(f.text || f.unicodeHostname || f.hostname, 48) }),
+        el('span', { class: `pill ${levelColorClass(f.level)}`, text: `${levelName(f.level)} ${f.score}` }),
       ]),
       el('div', { class: 'url', text: truncate(f.unicodeHostname !== f.hostname ? `${f.unicodeHostname} (${f.hostname})` : f.href, 110) }),
-      el('div', { class: 'small muted', text: SOURCE_LABELS[f.source] || f.source }),
+      el('div', { class: 'src', text: SOURCE_LABELS[f.source] || f.source }),
       el('ul', { class: 'why' }, f.reasons.slice(0, 3).map((r) => el('li', { text: r.detail ? `${r.label}: ${r.detail}` : r.label }))),
     ])));
-  $('#flagged-empty').hidden = flagged.length > 0;
+  const count = $('#flagged-count');
+  count.hidden = flagged.length === 0;
+  count.textContent = String(flagged.length);
+  const empty = $('#flagged-empty');
+  empty.hidden = flagged.length > 0;
+  empty.classList.toggle('ok', scanned);
+  empty.textContent = scanned ? 'No risky links found on this page.' : 'No scan results yet.';
 }
 
 async function refresh() {
@@ -48,10 +65,14 @@ async function refresh() {
   const { state, alwaysOn } = await send(MSG.GET_TAB_STATE, { tabId: tab.id });
   $('#permission-card').hidden = Boolean(alwaysOn);
 
+  // Counters describe links only; the page's own verdict has its own card above.
   const flagged = state?.flagged || [];
+  const threatHits = flagged.filter((f) => f.source === 'threat-list').length;
   $('#count-scanned').textContent = state?.scanned ?? 0;
-  $('#count-flagged').textContent = flagged.length + (state?.page?.flagged ? 1 : 0);
-  $('#count-blocked').textContent = flagged.filter((f) => f.source === 'threat-list').length + (state?.page?.source === 'threat-list' ? 1 : 0);
+  $('#count-flagged').textContent = flagged.length;
+  $('#count-blocked').textContent = threatHits;
+  $('#count-flagged-box').classList.toggle('hot', flagged.length > 0);
+  $('#count-blocked-box').classList.toggle('hot', threatHits > 0);
   $('#status-line').textContent = state
     ? (state.enabled === false ? 'Link Shield is disabled on this site.' : `Last scan ${new Date(state.updatedAt).toLocaleTimeString()}`)
     : (alwaysOn ? 'No scan results yet for this tab — the page may still be loading, or it cannot be scanned (browser pages).' : 'Not scanned yet. Click "Scan this page".');
@@ -61,7 +82,7 @@ async function refresh() {
   toggle.disabled = !hostname;
   $('#site-toggle-label').textContent = toggle.checked ? 'Protecting this site' : 'Paused on this site';
   renderPage(state?.page);
-  renderFlagged(flagged);
+  renderFlagged(flagged, Boolean(state) && state.enabled !== false);
 }
 
 async function enableAlwaysOn() {
@@ -80,6 +101,7 @@ async function enableAlwaysOn() {
 
 async function init() {
   await refresh();
+  $('#page-more').addEventListener('click', () => { showAllPageReasons = !showAllPageReasons; refresh(); });
   $('#btn-enable-always').addEventListener('click', enableAlwaysOn);
   $('#btn-scan-now').addEventListener('click', async () => {
     const res = await send(MSG.SCAN_ACTIVE_TAB, { tabId: tab?.id });
@@ -98,6 +120,9 @@ async function init() {
     setTimeout(refresh, 600);
   });
   $('#btn-trust').addEventListener('click', async () => {
+    const page = (await send(MSG.GET_TAB_STATE, { tabId: tab.id }))?.state?.page;
+    if (page?.flagged && ['high', 'critical'].includes(page.level)
+      && !confirm(`This page was flagged as ${page.level} risk.\n\nTrust ${hostname} anyway? Link Shield will stop warning about it.`)) return;
     const res = await send(MSG.TRUST_SITE, { hostname });
     $('#status-line').textContent = res?.ok ? `${res.domain} added to your whitelist.` : (res?.error || 'Could not update the whitelist.');
     setTimeout(refresh, 600);

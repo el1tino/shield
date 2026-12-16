@@ -7,7 +7,8 @@ export const MSG = {
   GET_CONTEXT: 'ls:get-context',          // settings + whitelist + threat entries + per-site state
   SCAN_RESULT: 'ls:scan-result',          // flagged links + page verdict for a tab
   INTERSTITIAL_SHOWN: 'ls:interstitial',  // user hit an interstitial
-  REPORT_PAGE: 'ls:report-page',          // "Report as phishing" from the page banner
+  REPORT_PAGE: 'ls:report-page',
+  PLAY_ALERT_SOUND: 'ls:play-alert-sound', // background -> offscreen document (Chrome)          // "Report as phishing" from the page banner
   // popup/dashboard/options -> background
   GET_TAB_STATE: 'ls:get-tab-state',
   RESCAN_TAB: 'ls:rescan-tab',

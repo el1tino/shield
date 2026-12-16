@@ -3,11 +3,27 @@ import browser from 'webextension-polyfill';
 import { MSG } from '../shared/messages.js';
 import { $, send, downloadText, csvEscape } from '../shared/util.js';
 import { DEFAULT_SUSPICIOUS_TLDS, DEFAULT_SHORTENERS } from '../engine/constants.js';
+import { playAlertTone } from '../shared/alertTone.js';
 
-const fields = ['sensitivity', 'showBadges', 'showInterstitial', 'interstitialLevel', 'showPageBanner', 'pageBannerLevel', 'historyEnabled'];
+const fields = ['sensitivity', 'showBadges', 'showInterstitial', 'interstitialLevel', 'showPageBanner', 'pageBannerLevel', 'historyEnabled', 'soundEnabled', 'soundLevel', 'soundVolume'];
+const NUMERIC = new Set(['soundVolume']);
+
+/** Grey out dependent controls when their master switch is off. */
+function syncDependents() {
+  $('#interstitialLevel').disabled = !$('#showInterstitial').checked;
+  $('#pageBannerLevel').disabled = !$('#showPageBanner').checked;
+  for (const id of ['soundLevel', 'soundVolume', 'btn-test-sound']) $('#' + id).disabled = !$('#soundEnabled').checked;
+  $('#soundVolume-out').textContent = `${$('#soundVolume').value}%`;
+}
+
+function markDirty() {
+  $('#save-status').textContent = 'Unsaved changes';
+  $('#save-status').className = 'small dirty';
+}
 
 function status(msg) {
   $('#save-status').textContent = msg;
+  $('#save-status').className = 'small muted';
   setTimeout(() => { if ($('#save-status').textContent === msg) $('#save-status').textContent = ''; }, 3000);
 }
 
@@ -20,6 +36,7 @@ async function load() {
   $('#suspiciousTlds').value = settings.suspiciousTlds.join(', ');
   $('#shorteners').value = settings.shorteners.join(', ');
   $('#whitelist').value = (await send(MSG.GET_WHITELIST)).join('\n');
+  syncDependents();
   await refreshPermission();
 }
 
@@ -28,6 +45,8 @@ async function refreshPermission() {
   $('#perm-status').textContent = granted
     ? 'Always-on protection is enabled: every page is scanned automatically and threat-list domains are redirected to the warning page.'
     : 'On-demand mode: pages are scanned when you click the toolbar button or use the context menu. Threat-list domains are blocked (without the warning page).';
+  $('#perm-mode').textContent = granted ? 'Always-on' : 'On-demand';
+  $('#perm-mode').className = `pill ${granted ? 'lvl-safe' : 'src-clean'}`;
   $('#btn-grant').hidden = granted;
   $('#btn-revoke').hidden = !granted;
 }
@@ -36,7 +55,7 @@ async function save() {
   const settings = {};
   for (const f of fields) {
     const input = $('#' + f);
-    settings[f] = input.type === 'checkbox' ? input.checked : input.value;
+    settings[f] = input.type === 'checkbox' ? input.checked : NUMERIC.has(f) ? Number(input.value) : input.value;
   }
   const splitList = (v) => v.split(/[\s,]+/).map((s) => s.trim().toLowerCase().replace(/^\./, '')).filter(Boolean);
   settings.suspiciousTlds = splitList($('#suspiciousTlds').value);
@@ -59,6 +78,8 @@ async function exportHistory(format) {
 
 async function init() {
   await load();
+  document.querySelector('main').addEventListener('input', (e) => { if (e.target.closest('section')) { markDirty(); syncDependents(); } });
+  $('#btn-test-sound').addEventListener('click', () => playAlertTone($('#soundLevel').value, Number($('#soundVolume').value) / 100));
   $('#btn-save').addEventListener('click', save);
   $('#btn-reset-lists').addEventListener('click', () => {
     $('#suspiciousTlds').value = DEFAULT_SUSPICIOUS_TLDS.join(', ');

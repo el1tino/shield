@@ -22,6 +22,7 @@ import {
 import { syncRules, allowTemporarily, TEMP_ALLOW_ALARM } from './dnr.js';
 import { REMOTE_ALARM, scheduleRemoteAlarm, updateRemoteList } from './remoteList.js';
 import { ensureContentScriptRegistration, injectInto, messageTab } from './contentScripts.js';
+import { maybeAlert } from './sound.js';
 
 const MENU_CHECK_LINK = 'ls-check-link';
 const MENU_REPORT_PAGE = 'ls-report-page';
@@ -200,6 +201,15 @@ async function handleScanResult(msg, sender) {
   for (const f of delta.newFlagged || []) events.push(historyEvent(f, { type: 'link', pageUrl: msg.pageUrl, text: f.text, origin: 'scan' }));
   if (delta.pageNew && msg.page?.flagged) events.push(historyEvent(msg.page, { type: 'page', pageUrl: msg.pageUrl, origin: 'scan' }));
   await recordEvents(events, delta.scanned || 0);
+
+  // Sound: the page itself is phishing, or a link points at a threat-list
+  // entry. Ordinary heuristic link badges stay silent (an inbox would beep).
+  if (state.enabled && delta.pageNew && msg.page?.flagged) {
+    await maybeAlert({ level: msg.page.level, key: `page|${state.url}` });
+  } else if (state.enabled) {
+    const hit = (delta.newFlagged || []).find((f) => f.source === 'threat-list');
+    if (hit) await maybeAlert({ level: hit.level, key: `link|${hit.href}` });
+  }
 }
 
 /* ---------------------------------------------------------- tab events */
@@ -243,7 +253,10 @@ const handlers = {
   },
   async [MSG.SCAN_RESULT](msg, sender) { await handleScanResult(msg, sender); return { ok: true }; },
   async [MSG.INTERSTITIAL_SHOWN](msg, sender) {
-    if (msg.verdict) await recordEvents([historyEvent(msg.verdict, { pageUrl: sender.tab?.url || '', origin: 'interstitial' })]);
+    if (msg.verdict) {
+      await recordEvents([historyEvent(msg.verdict, { pageUrl: sender.tab?.url || '', origin: 'interstitial' })]);
+      await maybeAlert({ level: msg.verdict.level, key: `click|${msg.verdict.url || msg.verdict.href || ''}` });
+    }
     return { ok: true };
   },
   async [MSG.REPORT_PAGE](msg, sender) {
@@ -356,7 +369,10 @@ const handlers = {
   },
 
   async [MSG.RECHECK_URL](msg) {
-    return checkUrl(msg.url, { pageUrl: msg.pageUrl || '', origin: msg.origin || 'recheck', log: msg.log !== false });
+    const verdict = await checkUrl(msg.url, { pageUrl: msg.pageUrl || '', origin: msg.origin || 'recheck', log: msg.log !== false });
+    // The warning page reports a network-level block this way.
+    if (msg.origin === 'blocked' && verdict?.source === 'threat-list') await maybeAlert({ level: verdict.level, key: `blocked|${msg.url}` });
+    return verdict;
   },
   async [MSG.ALLOW_BLOCKED_ONCE](msg) {
     // The warning page is web-accessible, so any site can open it with a

@@ -30,6 +30,14 @@ function legendItem(color, label, value) {
   return item;
 }
 
+/** Round a max up to a "nice" axis: steps of 1/2/5 x 10^n, integer-only. */
+export function niceScale(maxValue, targetTicks = 4) {
+  const raw = Math.max(1, maxValue) / targetTicks;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = Math.max(1, [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw));
+  return { step, max: Math.ceil(Math.max(1, maxValue) / step) * step };
+}
+
 /**
  * Multi-series line chart.
  * @param {HTMLElement} container
@@ -37,32 +45,32 @@ function legendItem(color, label, value) {
  */
 export function lineChart(container, data) {
   container.replaceChildren();
-  const W = Math.max(320, container.clientWidth || 600), H = 220;
-  const pad = { l: 36, r: 12, t: 16, b: 28 };
+  const W = Math.max(320, container.clientWidth || 600), H = 260;
+  const pad = { l: 36, r: 12, t: 12, b: 28 };
   const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
-  const max = Math.max(1, ...data.series.flatMap((s) => s.values));
+  const { step: tickStep, max } = niceScale(Math.max(...data.series.flatMap((s) => s.values)));
   const n = data.labels.length;
   const x = (i) => pad.l + (n <= 1 ? iw / 2 : (i / (n - 1)) * iw);
   const y = (v) => pad.t + ih - (v / max) * ih;
 
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img', 'aria-label': 'Trend of scans and flags over time' });
-  const ticks = 4;
-  for (let t = 0; t <= ticks; t++) {
-    const v = Math.round((max / ticks) * t);
-    svg.append(svgEl('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), stroke: 'var(--ls-grid)', 'stroke-width': 1 }));
-    svg.append(textEl(pad.l - 6, y(v) + 4, String(v), { 'text-anchor': 'end' }));
+  for (let v = 0; v <= max; v += tickStep) {
+    svg.append(svgEl('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), stroke: 'var(--ls-grid)', 'stroke-width': 1, 'stroke-dasharray': v === 0 ? '' : '3 4' }));
+    svg.append(textEl(pad.l - 8, y(v) + 4, v.toLocaleString(), { 'text-anchor': 'end' }));
   }
   const step = Math.ceil(n / 7);
   data.labels.forEach((lab, i) => { if (i % step === 0 || i === n - 1) svg.append(textEl(x(i), H - 8, lab, { 'text-anchor': 'middle' })); });
 
   for (const s of data.series) {
     const pts = s.values.map((v, i) => `${x(i)},${y(v)}`);
-    const path = svgEl('path', { d: 'M' + pts.join(' L'), fill: 'none', stroke: s.color, 'stroke-width': 2.2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
-    svg.append(path);
-    const area = svgEl('path', { d: `M${x(0)},${y(0)} L` + pts.join(' L') + ` L${x(n - 1)},${y(0)} Z`, fill: s.color, opacity: 0.08 });
+    const area = svgEl('path', { d: `M${x(0)},${y(0)} L` + pts.join(' L') + ` L${x(n - 1)},${y(0)} Z`, fill: s.color, opacity: 0.1 });
     svg.append(area);
+    const path = svgEl('path', { d: 'M' + pts.join(' L'), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+    svg.append(path);
+    // Markers only on days with activity: 30 dots along the baseline are noise.
     s.values.forEach((v, i) => {
-      const c = svgEl('circle', { cx: x(i), cy: y(v), r: 3, fill: s.color });
+      if (!v) return;
+      const c = svgEl('circle', { cx: x(i), cy: y(v), r: 3.5, fill: 'var(--ls-surface)', stroke: s.color, 'stroke-width': 2 });
       c.append(svgEl('title', {}, [document.createTextNode(`${data.labels[i]}: ${v} ${s.name}`)]));
       svg.append(c);
     });
@@ -79,7 +87,7 @@ export function barChart(container, items, { maxBars = 10 } = {}) {
   container.replaceChildren();
   const rows = items.slice(0, maxBars);
   if (!rows.length) { container.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'No data yet.' })); return; }
-  const W = Math.max(320, container.clientWidth || 600), rowH = 26, labelW = Math.min(300, W * 0.48);
+  const W = Math.max(320, container.clientWidth || 600), rowH = 26, labelW = Math.min(240, W * 0.42);
   const H = rows.length * rowH + 8;
   const max = Math.max(1, ...rows.map((r) => r.value));
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img', 'aria-label': 'Breakdown' });
@@ -87,10 +95,11 @@ export function barChart(container, items, { maxBars = 10 } = {}) {
     const y = i * rowH + 4;
     const w = ((W - labelW - 50) * r.value) / max;
     svg.append(textEl(labelW - 8, y + 16, r.label, { 'text-anchor': 'end', fill: 'var(--ls-text-2)' }));
-    const rect = svgEl('rect', { x: labelW, y: y + 4, width: Math.max(2, w), height: rowH - 10, rx: 4, fill: r.color || 'var(--ls-chart-1)' });
+    svg.append(svgEl('rect', { x: labelW, y: y + 4, width: W - labelW - 50, height: rowH - 10, rx: 4, fill: 'var(--ls-surface-2)' }));
+    const rect = svgEl('rect', { x: labelW, y: y + 4, width: Math.max(3, w), height: rowH - 10, rx: 4, fill: r.color || 'var(--ls-chart-1)' });
     rect.append(svgEl('title', {}, [document.createTextNode(`${r.label}: ${r.value}`)]));
     svg.append(rect);
-    svg.append(textEl(labelW + Math.max(2, w) + 6, y + 16, String(r.value), { fill: 'var(--ls-text)' , 'font-weight': 600 }));
+    svg.append(textEl(W - 42, y + 16, String(r.value), { fill: 'var(--ls-text)', 'font-weight': 700 }));
   });
   container.append(svg);
 }

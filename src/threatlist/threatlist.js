@@ -35,12 +35,12 @@ function renderEntries() {
   $('#entries tbody').replaceChildren(...rows.map((e) => el('tr', {}, [
     el('td', {}, [el('input', { type: 'checkbox', 'data-id': e.id, checked: selected.has(e.id) || null, 'aria-label': 'Select entry', onchange: (ev) => { ev.target.checked ? selected.add(e.id) : selected.delete(e.id); updateSelection(); } })]),
     el('td', { class: 'value', text: e.value }),
-    el('td', { text: e.type }),
+    el('td', {}, [el('span', { class: 'tag', text: e.type })]),
     el('td', { text: e.category }),
-    el('td', { text: e.note || '' }),
-    el('td', { class: 'src-' + e.source.split(':')[0], text: sourceLabel(e.source) }),
-    el('td', { class: 'small muted', text: fmtTime(e.addedAt) }),
-    el('td', {}, [el('button', { class: 'btn sm danger', text: 'Remove', onclick: () => remove([e.id]) })]),
+    el('td', { class: 'note', text: e.note || '' }),
+    el('td', {}, [el('span', { class: 'tag src-' + e.source.split(':')[0], text: sourceLabel(e.source) })]),
+    el('td', { class: 'small muted nowrap', text: fmtTime(e.addedAt) }),
+    el('td', {}, [el('button', { class: 'btn sm ghost danger', text: 'Remove', 'aria-label': `Remove ${e.value}`, onclick: () => remove([e.id]) })]),
   ])));
   updateSelection();
 }
@@ -60,8 +60,8 @@ function renderSources() {
     return el('tr', {}, [
       el('td', {}, [el('strong', { text: sourceLabel(src) }), meta?.url ? el('div', { class: 'small muted mono', text: meta.url }) : null, meta?.error ? el('div', { class: 'small', style: 'color:var(--ls-high)', text: 'Last error: ' + meta.error }) : null]),
       el('td', { text: String(count) }),
-      el('td', { class: 'small muted', text: meta?.lastUpdated ? fmtRelative(meta.lastUpdated) : (src === 'manual' ? '—' : 'n/a') }),
-      el('td', {}, [count || meta ? el('button', { class: 'btn sm danger', text: src === 'manual' ? 'Clear manual' : 'Clear source', onclick: () => clearSource(src) }) : null]),
+      el('td', { class: 'small muted', text: meta?.lastUpdated ? fmtRelative(meta.lastUpdated) : '—' }),
+      el('td', {}, [count || meta ? el('button', { class: 'btn sm ghost danger', text: 'Clear',  title: `Remove every entry from ${sourceLabel(src)}`, onclick: () => clearSource(src) }) : null]),
     ]);
   });
   $('#sources tbody').replaceChildren(...rows);

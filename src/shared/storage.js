@@ -10,6 +10,7 @@
 import browser from 'webextension-polyfill';
 import { DEFAULT_SUSPICIOUS_TLDS, DEFAULT_SHORTENERS } from '../engine/constants.js';
 import { HISTORY_CAP, mergeHistory, createSerialQueue, normalizeWhitelistEntry } from './historyModel.js';
+import { sanitizeSettings } from './settingsModel.js';
 
 export const KEYS = {
   SETTINGS: 'settings',
@@ -39,6 +40,9 @@ export const DEFAULT_SETTINGS = {
   shorteners: DEFAULT_SHORTENERS,
   remoteList: { enabled: false, url: '', intervalHours: 24 },
   historyEnabled: true,
+  soundEnabled: true,               // short synthesised tone for dangerous findings
+  soundLevel: 'high',               // high | critical
+  soundVolume: 60,                  // 0..100
 };
 
 const local = browser.storage.local;
@@ -55,13 +59,13 @@ export async function set(key, value) {
 
 export async function getSettings() {
   const s = await get(KEYS.SETTINGS, {});
-  return { ...DEFAULT_SETTINGS, ...s, remoteList: { ...DEFAULT_SETTINGS.remoteList, ...(s.remoteList || {}) } };
+  return sanitizeSettings({ ...s, remoteList: { ...DEFAULT_SETTINGS.remoteList, ...(s.remoteList || {}) } }, DEFAULT_SETTINGS);
 }
 
 export function setSettings(patch) {
   return serial(async () => {
     const current = await getSettings();
-    const next = { ...current, ...patch };
+    const next = sanitizeSettings({ ...current, ...patch, remoteList: { ...current.remoteList, ...(patch.remoteList || {}) } }, DEFAULT_SETTINGS);
     await set(KEYS.SETTINGS, next);
     return next;
   });

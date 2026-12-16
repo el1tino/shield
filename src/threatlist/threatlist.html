@@ -51,7 +51,7 @@
       <div class="card">
         <h2>Remote list (optional)</h2>
         <p class="small muted">Off by default. When enabled, Link Shield fetches this single URL on the chosen interval — the <em>only</em> network request the extension ever makes. Same formats as bulk import.</p>
-        <label class="switch"><input type="checkbox" id="remote-enabled"> Enable periodic auto-update</label>
+        <label class="switch"><input type="checkbox" class="toggle" id="remote-enabled"> Enable periodic auto-update</label>
         <label><span>List URL</span><input type="url" id="remote-url" placeholder="https://example.org/blocklist.txt"></label>
         <label><span>Interval (hours)</span><input type="number" id="remote-interval" min="1" max="720" value="24"></label>
         <div class="btn-row">
@@ -63,7 +63,7 @@
 
       <div class="card">
         <h2>Sources</h2>
-        <table id="sources"><thead><tr><th>Source</th><th>Entries</th><th>Last updated</th><th></th></tr></thead><tbody></tbody></table>
+        <table id="sources"><thead><tr><th>Source</th><th>Entries</th><th>Updated</th><th></th></tr></thead><tbody></tbody></table>
         <div class="btn-row top-gap">
           <button class="btn" id="btn-export-json">Export JSON</button>
           <button class="btn" id="btn-export-csv">Export CSV</button>

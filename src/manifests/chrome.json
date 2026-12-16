@@ -3,5 +3,6 @@
   "background": {
     "service_worker": "background.js"
   },
+  "permissions": ["offscreen"],
   "optional_host_permissions": ["<all_urls>"]
 }

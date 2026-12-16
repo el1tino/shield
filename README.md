@@ -18,6 +18,10 @@ No accounts. No cloud lookups. No telemetry. One Manifest V3 codebase for Chrome
 | --- | --- |
 | ![Page banner](docs/screenshots/page-banner.png) | ![Warning page](docs/screenshots/warning-page.png) |
 
+| Toolbar popup (light) | Toolbar popup (dark) |
+| --- | --- |
+| ![Popup light](docs/screenshots/popup-light.png) | ![Popup dark](docs/screenshots/popup-dark.png) |
+
 <details>
 <summary>More screenshots: dashboard (light / dark), threat list, options</summary>
 
@@ -64,6 +68,7 @@ Link Shield takes the opposite approach. It applies the same **URL-structure and
 - **Page-level analysis** that catches the phishing page *itself*: password forms posting cross-origin or over plain HTTP, right-click/DevTools blocking, and brand impersonation (page branded as PayPal/Microsoft/… on an unrelated domain).
 - **In-page UI**: colour-coded badges with tooltips (showing the decoded Unicode host next to the real punycode host), a full-page click-through interstitial for high-risk links, and a page banner when the page is the threat.
 - **Custom threat list**: manual entries, bulk import (text/CSV/JSON/hosts-file, deduplicated), export, per-source clearing, and optional opt-in remote feed updates. Domain entries are enforced with `declarativeNetRequest`, so typed-in URLs and redirect chains hit a local warning page before anything loads.
+- **Alert sound**: a short tone synthesised with Web Audio (no audio file) when a page is phishing, you click a dangerous link, or the threat list blocks a site; high and critical only by default, rate-limited, never for plain link badges, with on/off, level and volume in Options.
 - **Context menu**: "Check this link with Link Shield" and "Report this page as phishing".
 - **Popup, statistics dashboard, options page** — light and dark mode, dependency-free SVG charts, searchable/sortable history with inline whitelist / add-to-threat-list / re-check actions.
 - **Performance-aware scanning**: viewport-first via `IntersectionObserver`, the rest during idle time, dynamic content via a debounced `MutationObserver`, SPA navigations detected and re-analysed.
@@ -100,6 +105,7 @@ Link Shield takes the opposite approach. It applies the same **URL-structure and
 | --- | --- | --- |
 | Background | `background.service_worker` | `background.scripts` (event page) |
 | Optional host access | `optional_host_permissions` | `optional_host_permissions` |
+| Alert sound | `offscreen` document (MV3 workers have no audio) | played by the event page directly |
 | Extra | `minimum_chrome_version: 116` | `browser_specific_settings.gecko.id`, `strict_min_version: 140` (142 on Android), `data_collection_permissions: none` |
 
 `webextension-polyfill` gives every module a promise-based `browser.*` API on both platforms. The Firefox build is checked with `web-ext lint --warnings-as-errors` (0 errors, 0 warnings, 0 notices) for AMO compliance.
@@ -213,7 +219,7 @@ All data lives in `browser.storage.local` (per-tab state in `storage.session` wh
 
 Clean scans are **counted** in `dailyStats` but never **stored**: the history is a log of findings, not a browsing log. That keeps storage bounded on link-heavy pages and means the extension does not accumulate a record of ordinary browsing.
 
-The dashboard renders stat tiles, a 7/30-day trend line (scans vs flags, from `dailyStats` so rotation does not distort it), a "what triggers most often" bar chart, top flagged domains, a source breakdown, and a searchable/filterable/sortable history table with inline **Whitelist**, **+ Threat list** and **Re-check** actions. Charts are ~150 lines of hand-written SVG; there is no charting library and no framework anywhere in the extension.
+The dashboard renders stat tiles, a 7/30-day trend line (scans vs flags, from `dailyStats` so rotation does not distort it), a "what triggers most often" bar chart, top flagged domains, the sites where risky links appeared (which inbox or forum keeps serving them), and a searchable/filterable/sortable history table with inline **Whitelist**, **+ Threat list** and **Re-check** actions. Charts are ~150 lines of hand-written SVG; there is no charting library and no framework anywhere in the extension.
 
 ## Permissions model
 
@@ -224,6 +230,7 @@ The dashboard renders stat tiles, a 7/30-day trend line (scans vs flags, from `d
 | `contextMenus` | "Check this link" / "Report this page" |
 | `alarms` | remote-feed schedule, temporary-allow expiry |
 | `declarativeNetRequest` | threat-list blocking / redirect |
+| `offscreen` (Chrome only) | a hidden page that plays the alert tone; it can only play audio and is closed by Chrome when idle. No install warning. |
 | `<all_urls>` (**optional**) | always-on scanning of every page + redirect (rather than block) to the warning page |
 
 The extension therefore installs with **no host permissions**. The popup and options page explain the two modes and let the user grant `<all_urls>` from a click; the background then registers the content script dynamically (`scripting.registerContentScripts`) and rebuilds the DNR rules. Revoking the permission reverses both. This is deliberate: security-category extensions get extra scrutiny from the Chrome Web Store and AMO, and "read and change all your data on all websites" at install time is exactly the prompt a cautious user should refuse.
@@ -240,6 +247,8 @@ A security extension runs inside the very pages it distrusts, so the hostile pag
 | Warning page | Crafted `warning.html#u=…` links used to whitelist arbitrary URLs, open `javascript:` URLs, or embed the page in a frame and clickjack "Proceed" | Only `http(s)` URLs are accepted; a temporary allow is created only if the host actually matches a threat-list domain entry; "Proceed" requires a trusted click; the page refuses to render inside a frame. |
 | Remote feed | Feed operator (or someone who took over its domain) lists `paypal.com` to send users' real bank traffic to the warning page | Domain entries for known brand domains are dropped and counted; fetch has a timeout and size cap; host permission is per-origin; an `http:` feed URL gets a warning. |
 | Shared storage | Two quick events race a read-modify-write and lose data | All storage writes that read first go through a serial queue. |
+| Settings | A corrupted or hand-edited setting (e.g. an unknown `soundLevel`) silently widens behaviour | Every read and write goes through `sanitizeSettings`: enums, booleans, ranges and lists are coerced, unknown values fall back to defaults. |
+| Accidental trust | One click on "Trust" silences a real phishing domain for good | Trusting a site flagged high/critical or by the threat list asks for confirmation (popup and dashboard). |
 | Supply chain / build | A dependency starts shipping `eval`, `innerHTML` or remote code | ESLint security rules on the source; `npm run verify` greps the **built** bundles for HTML sinks, `eval`/`new Function`, remote scripts and stray `fetch`; `npm audit --audit-level=high` and Dependabot in CI. |
 
 Known limitation: a page script that registers a capture-phase listener on `window` before the content script runs can still see a click first. Content scripts run at `document_idle`, so the interstitial guard is defence-in-depth, not a sandbox.
@@ -305,8 +314,8 @@ Node 20+ is required. Set `CHROMIUM_PATH=/path/to/chrome` to run the Playwright-
 
 ## Testing & CI
 
-- **Unit (Jest, 262 tests)** — `tests/unit/`. One `describe` per heuristic exercising its check function in isolation; page-signal tests against literal `PageSnapshot` fixtures; threat-list parsing/matching/export round-trips; scoring precedence, sensitivity thresholds and clamping; a **known-phishy** fixture set that must reach a minimum level and a **known-safe** set (real login pages, news links, brand mentions in headlines) that must stay `safe`; a `regressions` file pinning every false positive found in review (`phase.com`, `apple.stackexchange.com`, `Node.js` link text, router admin pages, …); and a **dictionary sweep** that runs ~275 000 English words through the typosquat check. Coverage thresholds (90% statements/functions/lines, 80% branches) are enforced.
-- **End-to-end (Playwright)** — `tests/e2e/`. Loads the built extension into a persistent Chromium context and serves fixture pages under `*.test` hostnames (mapped to localhost with `--host-resolver-rules` so the engine sees realistic domains). Asserts: no badges/banner on a clean page; badges, data attributes, the decoded-homograph tooltip and the interstitial on a typosquat page (including a link inserted after load); the critical banner with the right reasons on a fake credential form; a threat-list entry added through the real UI redirecting a navigation to the warning page and flagging links; the dashboard reflecting all of it. A separate `hardening.spec.js` plays the hostile page: right-clicks, script-triggered clicks on links and on "Proceed", deleting the banner, crafted warning-page URLs (asserting no `allow` rule is created) and framing the warning page. The e2e build (`--variant=e2e`) pre-grants `<all_urls>` because Playwright cannot click a permission prompt; the code path is identical to a user enabling always-on mode.
+- **Unit (Jest, 281 tests)** — `tests/unit/`. One `describe` per heuristic exercising its check function in isolation; page-signal tests against literal `PageSnapshot` fixtures; threat-list parsing/matching/export round-trips; scoring precedence, sensitivity thresholds and clamping; a **known-phishy** fixture set that must reach a minimum level and a **known-safe** set (real login pages, news links, brand mentions in headlines) that must stay `safe`; a `regressions` file pinning every false positive found in review (`phase.com`, `apple.stackexchange.com`, `Node.js` link text, router admin pages, …); and a **dictionary sweep** that runs ~275 000 English words through the typosquat check. Coverage thresholds (90% statements/functions/lines, 80% branches) are enforced.
+- **End-to-end (Playwright)** — `tests/e2e/`. Loads the built extension into a persistent Chromium context and serves fixture pages under `*.test` hostnames (mapped to localhost with `--host-resolver-rules` so the engine sees realistic domains). Asserts: no badges/banner on a clean page; badges, data attributes, the decoded-homograph tooltip and the interstitial on a typosquat page (including a link inserted after load); the critical banner with the right reasons on a fake credential form; a threat-list entry added through the real UI redirecting a navigation to the warning page and flagging links; the dashboard reflecting all of it. A separate `hardening.spec.js` plays the hostile page: right-clicks, script-triggered clicks on links and on "Proceed", deleting the banner, crafted warning-page URLs (asserting no `allow` rule is created) and framing the warning page. `alerts.spec.js` checks that a phishing page plays exactly one tone through the offscreen document, that a reload does not repeat it, and that the Options switch silences it. The e2e build (`--variant=e2e`) pre-grants `<all_urls>` because Playwright cannot click a permission prompt; the code path is identical to a user enabling always-on mode.
 - **CI (GitHub Actions)** — `.github/workflows/ci.yml` runs ESLint → build both targets → bundle verification → `web-ext lint` → Jest with coverage → `npm audit` → Playwright → packaged zips on every push and PR, with read-only `contents` permission, no persisted checkout credentials, and cancellation of superseded runs. The zips are uploaded as an artifact, and the Playwright report on failure. Dependabot keeps npm packages and Actions up to date weekly.
 
 ## Project layout
@@ -317,7 +326,8 @@ src/
   background/      service worker: index (router), dnr, remoteList, contentScripts
   content/         content script: index (scanner), snapshot (DOM → PageSnapshot), ui (shadow-DOM overlay), content.css
   popup/ dashboard/ options/ threatlist/ warning/   extension pages (html + css + js each)
-  shared/          messages (constants), storage (persistence), historyModel (pure dedupe/cap logic), util (DOM helpers), theme.css (design tokens)
+  shared/          messages, storage, historyModel / settingsModel / alertPolicy (pure, tested), alertTone (Web Audio), util, theme.css (design tokens)
+  offscreen/       Chrome-only hidden page that plays the alert tone
   manifests/       base.json + chrome.json + firefox.json overlays
 scripts/           build.mjs (esbuild), verify-build.mjs, generate-icons.mjs, screenshots.mjs
 assets/icons/      icon.svg + 16/32/48/128 PNGs

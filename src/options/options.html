@@ -19,6 +19,7 @@
   <main class="container">
     <section class="card">
       <h2>Detection</h2>
+      <p class="small muted">How strict scoring is, and how Link Shield warns you.</p>
       <label class="field">
         <span>Sensitivity</span>
         <select id="sensitivity">
@@ -28,8 +29,8 @@
         </select>
         <small class="muted">Sets the score thresholds for <em>suspicious / high / critical</em>. Medium = 30 / 60 / 80.</small>
       </label>
-      <label class="switch"><input type="checkbox" id="showBadges"> Show warning badges next to flagged links</label>
-      <label class="switch"><input type="checkbox" id="showInterstitial"> Show a click-through interstitial before opening risky links</label>
+      <label class="switch"><input type="checkbox" class="toggle" id="showBadges"> Show warning badges next to flagged links</label>
+      <label class="switch"><input type="checkbox" class="toggle" id="showInterstitial"> Show a click-through interstitial before opening risky links</label>
       <label class="field indent">
         <span>Interstitial from level</span>
         <select id="interstitialLevel">
@@ -38,7 +39,7 @@
           <option value="critical">Critical only</option>
         </select>
       </label>
-      <label class="switch"><input type="checkbox" id="showPageBanner"> Show the page-level banner when a page itself looks like phishing</label>
+      <label class="switch"><input type="checkbox" class="toggle" id="showPageBanner"> Show the page-level banner when a page itself looks like phishing</label>
       <label class="field indent">
         <span>Banner from level</span>
         <select id="pageBannerLevel">
@@ -50,7 +51,27 @@
     </section>
 
     <section class="card">
-      <h2>Permissions</h2>
+      <h2>Alert sound</h2>
+      <p class="small muted">A short tone, generated on the device (no audio file), when a page looks like phishing, you click a dangerous link, or the threat list blocks a site. Ordinary link badges stay silent.</p>
+      <label class="switch"><input type="checkbox" class="toggle" id="soundEnabled"> Play a sound for dangerous detections</label>
+      <div class="indent sound-row">
+        <label class="field">
+          <span>Play for</span>
+          <select id="soundLevel">
+            <option value="high">High and critical findings</option>
+            <option value="critical">Critical findings only</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Volume <output id="soundVolume-out" class="muted"></output></span>
+          <input type="range" id="soundVolume" min="5" max="100" step="5">
+        </label>
+        <button class="btn sm" id="btn-test-sound" type="button">▶ Test sound</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Permissions</h2><span class="pill" id="perm-mode"></span></div>
       <p id="perm-status" class="muted">Checking…</p>
       <div class="btn-row">
         <button class="btn primary" id="btn-grant">Enable always-on protection (all sites)</button>
@@ -74,7 +95,7 @@
 
     <section class="card">
       <h2>History &amp; data</h2>
-      <label class="switch"><input type="checkbox" id="historyEnabled"> Keep a local history of flagged events (powers the dashboard)</label>
+      <label class="switch"><input type="checkbox" class="toggle" id="historyEnabled"> Keep a local history of flagged events (powers the dashboard)</label>
       <p class="small muted">History is capped at 2,000 events and stored only in this browser profile. Clean scans are counted, never stored.</p>
       <div class="btn-row">
         <button class="btn" id="btn-export-json">Export history (JSON)</button>
@@ -84,7 +105,7 @@
     </section>
 
     <div class="save-bar">
-      <span id="save-status" class="muted small"></span>
+      <span id="save-status" class="small"></span>
       <button class="btn primary" id="btn-save">Save changes</button>
     </div>
   </main>

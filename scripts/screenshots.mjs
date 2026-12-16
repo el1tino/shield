@@ -69,6 +69,19 @@ for (const scheme of ['light', 'dark']) {
   await phish.waitForTimeout(700);
   if (scheme === 'light') await phish.screenshot({ path: path.join(out, 'page-banner.png') });
 
+  // Popup, pointed at the phishing tab. A real popup reads the active tab;
+  // opened as a page it would see itself, so tabs.query is stubbed to the tab.
+  const tabId = await worker.evaluate(async () => (await chrome.tabs.query({ url: '*://account-verify.test/*' }))[0]?.id);
+  const pop = await ctx.newPage();
+  await pop.setViewportSize({ width: 380, height: 600 });
+  await pop.addInitScript((tid) => {
+    chrome.tabs.query = (_q, cb) => { const p = chrome.tabs.get(tid).then((t) => [t]); if (cb) { p.then(cb); return undefined; } return p; };
+  }, tabId);
+  await pop.goto(`chrome-extension://${id}/popup/popup.html`);
+  await pop.waitForTimeout(800);
+  await pop.screenshot({ path: path.join(out, `popup-${scheme}.png`), fullPage: true });
+  await pop.close();
+
   const blocked = await ctx.newPage();
   await blocked.goto(`http://blocked.test:${port}/blocked.html`).catch(() => {});
   await blocked.waitForTimeout(500);
@@ -86,7 +99,9 @@ for (const scheme of ['light', 'dark']) {
     const opt = await ctx.newPage();
     await opt.goto(`chrome-extension://${id}/options/options.html`);
     await opt.waitForTimeout(400);
-    await opt.screenshot({ path: path.join(out, 'options.png'), fullPage: true });
+    // Grow the viewport to the full page so the sticky save bar sits at the end, not mid-page.
+    await opt.setViewportSize({ width: 1280, height: await opt.evaluate(() => document.documentElement.scrollHeight) });
+    await opt.screenshot({ path: path.join(out, 'options.png') });
   }
   await ctx.close();
 }

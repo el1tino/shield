@@ -37,6 +37,10 @@ const ENTRIES = {
   'warning/warning.js': 'src/warning/warning.js',
 };
 
+/** Per-browser extras: Chrome plays audio from an offscreen document (MV3 workers have no DOM). */
+const TARGET_ENTRIES = { chrome: { 'offscreen/offscreen.js': 'src/offscreen/offscreen.js' }, firefox: {} };
+const TARGET_STATIC = { chrome: ['offscreen/offscreen.html'], firefox: [] };
+
 /** Static files copied verbatim (relative to src/, except icons). */
 const STATIC = [
   'popup/popup.html', 'popup/popup.css',
@@ -48,8 +52,8 @@ const STATIC = [
   'content/content.css',
 ];
 
-async function copyStatic(outDir) {
-  for (const rel of STATIC) {
+async function copyStatic(target, outDir) {
+  for (const rel of [...STATIC, ...TARGET_STATIC[target]]) {
     const dest = path.join(outDir, rel);
     await fs.mkdir(path.dirname(dest), { recursive: true });
     await fs.copyFile(path.join(root, 'src', rel), dest);
@@ -66,7 +70,8 @@ async function writeManifest(target, outDir) {
   const overlay = JSON.parse(await fs.readFile(path.join(root, `src/manifests/${target}.json`), 'utf8'));
   // package.json is the single source of truth for the version.
   const { version } = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
-  const manifest = { ...base, ...overlay, version };
+  // Permissions are additive (overlay adds browser-only ones); everything else overrides.
+  const manifest = { ...base, ...overlay, version, permissions: [...base.permissions, ...(overlay.permissions || [])] };
   if (variant === 'e2e') {
     // Playwright cannot click through a permission prompt, so the e2e build
     // grants host access up front; the code path exercised is identical to
@@ -83,7 +88,7 @@ async function buildTarget(target) {
   await fs.mkdir(outDir, { recursive: true });
 
   const ctx = await esbuild.context({
-    entryPoints: Object.fromEntries(Object.entries(ENTRIES).map(([out, src]) => [out.replace(/\.js$/, ''), path.join(root, src)])),
+    entryPoints: Object.fromEntries(Object.entries({ ...ENTRIES, ...TARGET_ENTRIES[target] }).map(([out, src]) => [out.replace(/\.js$/, ''), path.join(root, src)])),
     outdir: outDir,
     bundle: true,
     format: 'iife',
@@ -99,7 +104,7 @@ async function buildTarget(target) {
     },
   });
 
-  await copyStatic(outDir);
+  await copyStatic(target, outDir);
   await writeManifest(target, outDir);
 
   if (watch) {

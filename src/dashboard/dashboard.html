@@ -18,16 +18,16 @@
 
   <main class="container">
     <section class="tiles">
-      <div class="card tile"><span class="label">Links scanned</span><strong id="t-scanned">0</strong><span class="sub muted small">all time (counted, not stored)</span></div>
-      <div class="card tile"><span class="label">Flagged</span><strong id="t-flagged">0</strong><span class="sub muted small" id="t-flagged-rate"></span></div>
-      <div class="card tile"><span class="label">Sites protected</span><strong id="t-sites">0</strong><span class="sub muted small">distinct pages with findings</span></div>
-      <div class="card tile src-threat"><span class="label">Blocked — threat list</span><strong id="t-threat">0</strong><span class="sub muted small">exact indicator matches</span></div>
-      <div class="card tile src-heur"><span class="label">Flagged — heuristic</span><strong id="t-heur">0</strong><span class="sub muted small">per-link URL analysis</span></div>
-      <div class="card tile src-page"><span class="label">Flagged — page-level</span><strong id="t-page">0</strong><span class="sub muted small">credential forms, impersonation</span></div>
+      <div class="card tile"><span class="label">Links scanned</span><strong id="t-scanned">0</strong><span class="sub" title="Counted, never stored">all time</span></div>
+      <div class="card tile src-flag"><span class="label">Flagged</span><strong id="t-flagged">0</strong><span class="sub" id="t-flagged-rate">&nbsp;</span></div>
+      <div class="card tile"><span class="label">Sites with findings</span><strong id="t-sites">0</strong><span class="sub">distinct domains</span></div>
+      <div class="card tile src-threat" title="Exact match on your own indicators"><span class="label">Threat list</span><strong id="t-threat">0</strong><span class="sub">blocked by exact match</span></div>
+      <div class="card tile src-heur" title="Scored by the per-link URL heuristics"><span class="label">Heuristic</span><strong id="t-heur">0</strong><span class="sub">per-link URL analysis</span></div>
+      <div class="card tile src-page" title="The page itself looked like phishing"><span class="label">Page-level</span><strong id="t-page">0</strong><span class="sub">forms, impersonation</span></div>
     </section>
 
     <section class="card">
-      <h2>Risk breakdown <span class="muted small">(events in history)</span></h2>
+      <div class="card-head"><h2>Risk breakdown</h2><span class="muted small">events in history</span></div>
       <div id="risk-breakdown"></div>
     </section>
 
@@ -51,9 +51,8 @@
         <div id="domains" class="chart"></div>
       </div>
       <div class="card">
-        <h2>Sources</h2>
-        <div id="sources" class="chart"></div>
-        <p class="small muted">Threat list = exact match on your indicators. Heuristic = per-link URL scoring. Page-level = the page itself looked like a phishing site.</p>
+        <div class="card-head"><h2>Where risky links appeared</h2><span class="muted small">sites that showed them to you</span></div>
+        <div id="where" class="chart"></div>
       </div>
     </section>
 
@@ -71,7 +70,7 @@
       <div class="table-wrap">
         <table id="history">
           <thead><tr>
-            <th data-sort="ts">Time</th><th data-sort="pageDomain">Page</th><th data-sort="domain">URL</th><th data-sort="score">Score</th><th>Reasons</th><th data-sort="source">Source</th><th data-sort="whitelisted">Whitelisted</th><th>Actions</th>
+            <th data-sort="ts">Time</th><th data-sort="pageDomain">Page</th><th data-sort="domain">URL</th><th data-sort="score">Score</th><th>Reasons</th><th data-sort="source">Source</th><th class="actions-col"><span class="sr-only">Actions</span></th>
           </tr></thead>
           <tbody></tbody>
         </table>

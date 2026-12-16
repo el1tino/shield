@@ -10,24 +10,27 @@
   <main class="wrap">
     <div class="card warn">
       <div class="head">
-        <img src="../icons/icon-128.png" alt="" width="64" height="64">
+        <img src="../icons/icon-128.png" alt="" width="48" height="48">
         <div>
           <h1>Link Shield blocked this site</h1>
-          <p class="muted">The address matches an entry on <strong>your threat list</strong>, so the browser was stopped before it loaded anything from it.</p>
+          <p>It matches an entry on <strong>your threat list</strong>, so the browser stopped before loading anything from it.</p>
         </div>
       </div>
-      <dl>
-        <dt>Blocked address</dt><dd id="blocked-url" class="mono">—</dd>
-        <dt>Matched entry</dt><dd id="matched"></dd>
-        <dt>Category / note</dt><dd id="note" class="muted">—</dd>
-      </dl>
-      <p id="fallback" class="small muted" hidden>The blocked address was not passed along (rule without URL capture). You can safely close this tab.</p>
-      <div class="btn-row">
-        <button class="btn primary" id="btn-back">Go back</button>
-        <button class="btn" id="btn-dashboard">Open dashboard</button>
-        <button class="btn danger" id="btn-proceed">Proceed anyway (15 min)</button>
+      <div class="body">
+        <dl>
+          <dt>Blocked address</dt><dd id="blocked-url" class="mono">—</dd>
+          <dt>Matched entry</dt><dd id="matched"></dd>
+          <dt>Category / note</dt><dd id="note" class="muted">—</dd>
+        </dl>
+        <p id="fallback" class="small muted" hidden>The blocked address was not passed along (rule without URL capture). You can safely close this tab.</p>
+        <div class="actions">
+          <button class="btn danger ghost" id="btn-proceed">Proceed anyway (15 min)</button>
+          <span class="spacer"></span>
+          <button class="btn" id="btn-dashboard">Open dashboard</button>
+          <button class="btn primary" id="btn-back">Go back to safety</button>
+        </div>
+        <p class="small muted footnote">"Proceed anyway" adds a temporary allow rule for this domain. To stop blocking it for good, whitelist the domain or remove it from the threat list.</p>
       </div>
-      <p class="small muted">"Proceed anyway" adds a temporary allow rule for this domain. To permanently stop blocking it, whitelist the domain or remove it from the threat list.</p>
     </div>
   </main>
   <script src="warning.js"></script>

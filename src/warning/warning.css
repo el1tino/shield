@@ -1,7 +1,16 @@
+body { background: color-mix(in srgb, var(--ls-high) 6%, var(--ls-bg)); }
 .wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
-.warn { max-width: 640px; width: 100%; border-top: 6px solid var(--ls-high); }
-.head { display: flex; gap: 16px; align-items: flex-start; }
-.head h1 { margin-bottom: 4px; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 16px 0; }
-dt { font-weight: 600; color: var(--ls-text-3); }
+.warn { max-width: 640px; width: 100%; padding: 0; overflow: hidden; }
+/* Same red header band as the in-page interstitial, so both warnings read as one product. */
+.head { display: flex; gap: 16px; align-items: center; padding: 20px 24px; background: #991b1b; color: #fff; }
+.head img { flex: 0 0 auto; background: #fff; border-radius: 12px; padding: 4px; }
+.head h1 { margin: 0 0 4px; font-size: 20px; }
+.head p { margin: 0; color: #fee2e2; }
+.head strong { color: #fff; }
+.body { padding: 8px 24px 20px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 16px 0; padding: 14px 16px; background: var(--ls-surface-2); border-radius: 10px; }
+dt { font-weight: 600; color: var(--ls-text-3); font-size: 13px; }
 dd { margin: 0; word-break: break-all; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.actions .spacer { flex: 1; }
+.footnote { margin: 14px 0 0; }

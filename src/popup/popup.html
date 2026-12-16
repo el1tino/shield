@@ -10,8 +10,8 @@
   <header class="popup-header">
     <div class="brand"><img src="../icons/icon-32.png" alt=""><strong>Link Shield</strong></div>
     <label class="switch small" title="Enable or disable Link Shield on this site">
-      <input type="checkbox" id="site-toggle" checked>
       <span id="site-toggle-label">Protecting this site</span>
+      <input type="checkbox" class="toggle" id="site-toggle" checked>
     </label>
   </header>
 
@@ -25,21 +25,25 @@
       </div>
     </section>
 
-    <section id="page-banner" class="card page-banner" hidden>
-      <div class="page-banner-head">
-        <span class="pill" id="page-level"></span>
-        <strong>This page looks like a phishing site</strong>
+    <section id="page-banner" class="card verdict" hidden>
+      <div class="verdict-head">
+        <div class="verdict-score" aria-hidden="true"><strong id="page-score">0</strong><span>/100</span></div>
+        <div>
+          <span class="verdict-level" id="page-level"></span>
+          <strong class="verdict-title">This page looks like a phishing site</strong>
+          <span class="small muted" id="page-source"></span>
+        </div>
       </div>
-      <p class="small" id="page-source"></p>
-      <ul class="reasons small" id="page-reasons"></ul>
+      <ul class="reasons" id="page-reasons"></ul>
+      <button class="more-btn" id="page-more" hidden></button>
     </section>
 
     <section class="card summary">
-      <div class="site-line"><span class="muted small">Current page</span><div id="site-host" class="mono">—</div></div>
+      <div class="site-line"><span class="eyebrow">Current page</span><div id="site-host" class="mono">—</div></div>
       <div class="counts">
-        <div><strong id="count-scanned">0</strong><span class="small muted">links scanned</span></div>
-        <div><strong id="count-flagged">0</strong><span class="small muted">flagged</span></div>
-        <div><strong id="count-blocked">0</strong><span class="small muted">threat list</span></div>
+        <div><strong id="count-scanned">0</strong><span>links scanned</span></div>
+        <div id="count-flagged-box"><strong id="count-flagged">0</strong><span>risky links</span></div>
+        <div id="count-blocked-box"><strong id="count-blocked">0</strong><span>threat-list hits</span></div>
       </div>
       <p class="small muted" id="status-line">Waiting for scan results…</p>
       <div class="btn-row site-actions" id="site-actions" hidden>
@@ -49,9 +53,9 @@
     </section>
 
     <section class="card">
-      <h2>Flagged links</h2>
+      <div class="section-head"><h2>Risky links</h2><span class="tag" id="flagged-count" hidden></span></div>
       <ul id="flagged-list" class="flagged"></ul>
-      <p class="small muted" id="flagged-empty">No flagged links on this page.</p>
+      <p class="empty small" id="flagged-empty">No scan results yet.</p>
     </section>
   </main>
 
@@ -59,7 +63,7 @@
     <button class="btn sm" id="btn-dashboard">Dashboard</button>
     <button class="btn sm" id="btn-threats">Threat list</button>
     <button class="btn sm" id="btn-options">Options</button>
-    <button class="btn sm" id="btn-rescan" title="Re-run the scan on this page">↻</button>
+    <button class="btn sm" id="btn-rescan" title="Re-run the scan on this page" aria-label="Re-scan this page">↻</button>
   </footer>
   <script src="popup.js"></script>
 </body>

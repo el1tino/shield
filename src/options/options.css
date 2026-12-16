@@ -1,7 +1,21 @@
-.page-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--ls-border); background: var(--ls-surface); flex-wrap: wrap; }
-.container { max-width: 820px; margin: 0 auto; padding: 24px 16px 80px; display: flex; flex-direction: column; gap: 16px; }
-.field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
-.field > span { font-weight: 600; }
-.indent { margin-left: 24px; }
-.switch { display: flex; margin: 8px 0; }
-.save-bar { position: sticky; bottom: 0; display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 12px 0; background: var(--ls-bg); border-top: 1px solid var(--ls-border); }
+.container { max-width: 820px; margin: 0 auto; padding: 24px 16px 32px; display: flex; flex-direction: column; gap: 16px; }
+.card { padding: 18px 20px; }
+.field { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; }
+.field > span { font-weight: 600; font-size: 13px; }
+.field select { max-width: 420px; }
+.field small { margin-top: 2px; }
+.indent { margin-left: 44px; margin-top: 4px; }
+.switch { display: flex; gap: 10px; margin: 12px 0; align-items: center; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+textarea { min-height: 96px; }
+/* Floating save bar: sticks to the bottom of the viewport while scrolling. */
+.save-bar { position: sticky; bottom: 16px; display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 10px 12px 10px 18px;
+  background: var(--ls-surface); border: 1px solid var(--ls-border); border-radius: var(--ls-radius); box-shadow: 0 8px 28px rgba(15,23,42,.14); }
+.save-bar #save-status { margin-right: auto; }
+.save-bar .dirty { color: var(--ls-suspicious); font-weight: 600; }
+.field select:disabled, input[type="range"]:disabled { opacity: .5; }
+.sound-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 16px; align-items: end; }
+.sound-row .field { margin: 4px 0; }
+.sound-row .btn { margin-bottom: 6px; }
+input[type="range"] { width: 100%; accent-color: var(--ls-brand); }
+@media (max-width: 640px) { .sound-row { grid-template-columns: 1fr; } .indent { margin-left: 0; } }
