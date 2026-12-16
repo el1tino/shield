@@ -49,7 +49,8 @@ export const test = base.extend({
       args: [
         `--disable-extensions-except=${EXTENSION_DIR}`,
         `--load-extension=${EXTENSION_DIR}`,
-        '--host-resolver-rules=MAP *.test 127.0.0.1',
+        // Microsoft's sign-in CDN is referenced by the AitM fixture; keep tests offline.
+        '--host-resolver-rules=MAP *.test 127.0.0.1, MAP aadcdn.msftauth.net 127.0.0.1',
       ],
     };
     // CHROMIUM_PATH lets a preinstalled browser be used; otherwise Playwright's

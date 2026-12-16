@@ -28,6 +28,29 @@ export function collectForms(doc = document) {
   return forms;
 }
 
+/**
+ * Hostnames the page loads images, icons, styles and scripts from (plus
+ * url(...) in inline styles, where copied login pages put their background).
+ * Only hostnames leave this function; capped so huge pages stay cheap.
+ */
+export function collectAssetHosts(doc = document, cap = 60) {
+  const hosts = new Set();
+  const add = (u) => {
+    if (hosts.size >= cap) return;
+    try {
+      const { protocol, hostname } = new URL(u, doc.baseURI);
+      if (/^https?:$/.test(protocol) && hostname) hosts.add(hostname.toLowerCase());
+    } catch { /* not a URL */ }
+  };
+  for (const n of doc.querySelectorAll('img[src], script[src], link[href][rel~="icon"], link[href][rel~="stylesheet"], link[href][rel~="preload"]')) {
+    add(n.getAttribute('src') || n.getAttribute('href'));
+  }
+  for (const n of doc.querySelectorAll('[style*="url("]')) {
+    for (const m of (n.getAttribute('style') || '').matchAll(/url\(\s*['"]?([^'")\s]+)/g)) add(m[1]);
+  }
+  return [...hosts];
+}
+
 export function collectMeta(doc = document) {
   const meta = {};
   for (const name of BRAND_META) {
@@ -119,6 +142,7 @@ export function buildSnapshot(doc = document, { probeInspection } = {}) {
     logoAlts: collectLogoAlts(doc),
     leadImageAlts: collectLeadImageAlts(doc),
     headings: collectHeadings(doc),
+    assetHosts: collectAssetHosts(doc),
     forms,
     ...(probe ? detectInspectionBlocking(doc) : { contextMenuBlocked: false, keydownBlocked: false }),
   };

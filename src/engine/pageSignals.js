@@ -16,7 +16,7 @@
  * @property {boolean}  [contextMenuBlocked]
  * @property {boolean}  [keydownBlocked]
  */
-import { WEIGHTS } from './constants.js';
+import { WEIGHTS, BRANDS } from './constants.js';
 import { parseUrl, splitHostname, isPrivateNetworkHost } from './url.js';
 import { brandsMentionedInText, brandOwning } from './heuristics.js';
 
@@ -90,6 +90,18 @@ export function checkBrandImpersonation(snap, pageUrl) {
   if (brandOwning(pageReg)) return null;
   const meta = snap.meta || {};
   const hasPassword = (snap.forms || []).some((f) => f.hasPassword);
+
+  // Strongest evidence: the page pulls in the brand's own sign-in assets
+  // (copied kit, or a reverse proxy relaying the real page).
+  const assetRegs = new Set((snap.assetHosts || []).map((h) => splitHostname(h).registrable));
+  const copied = BRANDS.find((b) => b.assetDomains?.some((d) => assetRegs.has(d)));
+  if (copied) {
+    return {
+      id: 'brand-impersonation',
+      weight: WEIGHTS.BRAND_IMPERSONATION + (hasPassword ? 20 : 0),
+      detail: `Page loads ${copied.token} sign-in page assets but ${pageUrl.hostname} is not a ${copied.token} domain`,
+    };
+  }
 
   const strongText = [meta['og:site_name'], meta['application-name'], meta['apple-mobile-web-app-title'], ...(snap.logoAlts || [])]
     .filter(Boolean).join(' \n ');

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Shape of an AitM Microsoft 365 kit page: Microsoft's own sign-in assets,
+       no "Microsoft" in any meta tag, no form action (credentials would go out
+       over a WebSocket), and the password step rendered only after the e-mail. -->
+  <title>Sign in to your account</title>
+  <link rel="icon" href="https://aadcdn.msftauth.net/shared/1.0/content/images/favicon_a_eupayfgghqiai7k9sol6lg2.ico">
+</head>
+<body>
+  <div style="background-image: url('https://aadcdn.msftauth.net/shared/1.0/content/images/backgrounds/2_bc3d32a696895f78c19df6c717586a5d.svg')">
+    <h1>Sign in</h1>
+    <div id="step-email">
+      <input type="email" id="email" placeholder="Email, phone, or Skype">
+      <button id="next" type="button">Next</button>
+    </div>
+  </div>
+  <script>
+    // Password step appears after a moment, as in the real flow.
+    setTimeout(() => {
+      const pw = document.createElement('input');
+      pw.type = 'password';
+      pw.id = 'password';
+      document.body.append(pw);
+    }, 400);
+  </script>
+</body>
+</html>

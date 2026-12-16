@@ -88,6 +88,50 @@ export function isLocalHost(hostname) {
  * here and are routinely served over plain HTTP, so page-level transport
  * checks are skipped for them.
  */
+/** Query parameters that commonly carry a redirect destination. */
+const REDIRECT_PARAMS = new Set(['redirect_uri', 'redirect_url', 'redirecturl', 'redirect', 'url', 'u', 'q', 'target', 'dest', 'destination',
+  'next', 'continue', 'return', 'returnurl', 'return_url', 'return_to', 'returnto', 'goto', 'link', 'to', 'out']);
+
+/**
+ * Link-protection and outbound-click wrappers: they always forward to the URL
+ * in their parameter, so they are treated as transparent (no score of their
+ * own) and only the destination is judged.
+ */
+export const LINK_WRAPPERS = ['safelinks.protection.outlook.com', 'urldefense.com', 'linkprotect.cudasvc.com', 'l.facebook.com', 'lm.facebook.com', 'l.instagram.com', 'www.google.com/url', 'google.com/url'];
+
+export function isLinkWrapper(url) {
+  const host = url.hostname.toLowerCase();
+  const hostPath = host + url.pathname;
+  return LINK_WRAPPERS.some((w) => (w.includes('/') ? hostPath === w : host === w || host.endsWith('.' + w)));
+}
+
+/**
+ * The first http(s) URL carried in a redirect-style query parameter, if any.
+ * @param {URL} url
+ * @returns {{param:string, url:URL}|null}
+ */
+export function findRedirectTarget(url) {
+  for (const [key, value] of url.searchParams) {
+    if (!REDIRECT_PARAMS.has(key.toLowerCase()) || !/^\s*https?(:|%3a)/i.test(value)) continue;
+    for (const candidate of [value, safeDecode(value)]) {
+      try {
+        const target = new URL(candidate.trim());
+        if (/^https?:$/.test(target.protocol) && target.hostname) return { param: key, url: target };
+      } catch { /* try the decoded form */ }
+    }
+  }
+  return null;
+}
+
+function safeDecode(s) {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
+
+/** OAuth / OpenID Connect authorisation endpoint (Microsoft, Google, generic). */
+export function isOAuthAuthorizeUrl(url) {
+  return /\/oauth2\/(v2\.0\/)?authorize\b|\/o\/oauth2\/(v2\/)?auth\b|\/oauth\/authorize\b|\/authorize$/i.test(url.pathname);
+}
+
 export function isPrivateNetworkHost(hostname) {
   if (!hostname) return false;
   const h = hostname.toLowerCase().replace(/\.$/, '');

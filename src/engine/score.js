@@ -12,8 +12,8 @@
 import {
   DEFAULT_SUSPICIOUS_TLDS, DEFAULT_SHORTENERS, SENSITIVITY_PRESETS, REASON_LABELS, WEIGHTS,
 } from './constants.js';
-import { parseUrl, isAnalysableScheme, hostMatchesDomain, toUnicodeHostname, splitHostname, isPrivateNetworkHost } from './url.js';
-import { buildLinkContext, runLinkHeuristics } from './heuristics.js';
+import { parseUrl, isAnalysableScheme, hostMatchesDomain, toUnicodeHostname, splitHostname, isPrivateNetworkHost, findRedirectTarget, isLinkWrapper, isOAuthAuthorizeUrl } from './url.js';
+import { buildLinkContext, runLinkHeuristics, brandOwning } from './heuristics.js';
 import { runPageHeuristics } from './pageSignals.js';
 import { matchThreatList, buildIndex } from './threatlist.js';
 
@@ -98,16 +98,79 @@ export function scoreLink(link, rules) {
   // 3. Heuristics (http/https only; mailto has nothing to analyse).
   if (url.protocol === 'mailto:') return emptyVerdict(url.href, base);
 
+  // 3a. A destination carried in the URL (open redirect, OAuth redirect_uri,
+  // Safe Links wrapper) is judged too: trusted hosts are used as springboards.
+  const redirect = analyseRedirect(url, base, link, rules);
+  if (redirect?.verdict) return redirect.verdict;
+
   // Same-site links: skip brand/text checks that only make sense for outbound links.
+  // A wrapper (Safe Links, l.facebook.com, …) is not the destination: its own
+  // hostname would only produce noise (e.g. "3 subdomain levels"), so only the
+  // destination is judged (including link text vs destination). For any other
+  // redirector the click really lands on the springboard first, so its own
+  // checks stay: otherwise "evil.example/?u=https://X" with text "X" would hide
+  // a text/href mismatch.
+  const wrapped = isLinkWrapper(url) && Boolean(findRedirectTarget(url));
   const ctx = buildLinkContext(url, link.text, rules);
-  const reasons = runLinkHeuristics(ctx);
+  const reasons = wrapped ? [] : runLinkHeuristics(ctx);
+  if (redirect) {
+    const seen = new Set(reasons.map((r) => r.id));
+    reasons.push(...redirect.reasons.filter((r) => !seen.has(r.id)));
+  }
   const score = clamp(reasons.reduce((s, r) => s + r.weight, 0));
   const level = levelFor(score, rules.thresholds);
   return {
     ...base, score, level, whitelisted: false,
     source: score > 0 ? 'heuristic' : 'clean',
     reasons: describeReasons(reasons),
+    ...(redirect ? { redirectTarget: redirect.target } : {}),
   };
+}
+
+/**
+ * Look through a redirect parameter. Returns null when there is nothing to
+ * judge, { verdict } when the destination is on the threat list, or
+ * { target, reasons } with the springboard signal plus the destination's own
+ * heuristics (prefixed "Destination:").
+ */
+function analyseRedirect(url, base, link, rules) {
+  const found = findRedirectTarget(url);
+  if (!found) return null;
+  const target = found.url;
+  const targetHost = target.hostname.toLowerCase();
+  const targetReg = splitHostname(targetHost).registrable;
+  const pageUrl = link.pageUrl ? parseUrl(link.pageUrl) : null;
+  const pageReg = pageUrl ? splitHostname(pageUrl.hostname).registrable : '';
+  // Internal redirects, round trips back to the current site (normal SSO) and
+  // trusted destinations are not springboards.
+  if (!targetReg || targetReg === base.registrable || targetReg === pageReg) return null;
+  if (isWhitelisted(targetHost, rules.whitelist)) return null;
+
+  const hit = matchThreatList(target.href, rules.threatIndex);
+  if (hit) {
+    return {
+      verdict: {
+        ...base, score: 100, level: 'critical', source: 'threat-list', whitelisted: false, threatEntry: hit, redirectTarget: target.href,
+        reasons: describeReasons([{ id: 'threat-list', weight: 100, detail: `${hit.type} "${hit.value}" (${hit.category}), reached through ${base.hostname}` }]),
+      },
+    };
+  }
+  if (brandOwning(targetReg)) return null; // e.g. a Teams invite bouncing through Microsoft sign-in
+
+  const reasons = [];
+  if (isOAuthAuthorizeUrl(url) && brandOwning(base.registrable)) {
+    const silent = (url.searchParams.get('prompt') || '').toLowerCase() === 'none';
+    reasons.push({
+      id: 'oauth-redirect',
+      weight: WEIGHTS.OAUTH_REDIRECT + (silent ? WEIGHTS.OAUTH_SILENT : 0),
+      detail: `Starts on ${base.hostname} but forwards to ${targetHost}${silent ? ' without showing a sign-in page (prompt=none)' : ''}`,
+    });
+  } else if (!isLinkWrapper(url)) {
+    reasons.push({ id: 'redirect-via', weight: WEIGHTS.REDIRECT_VIA, detail: `Passes through ${base.hostname} and lands on ${targetHost}` });
+  }
+  const destination = runLinkHeuristics(buildLinkContext(target, link.text, rules))
+    .map((r) => ({ ...r, detail: `Destination: ${r.detail}` }));
+  return { target: target.href, reasons: [...reasons, ...destination] };
 }
 
 /**

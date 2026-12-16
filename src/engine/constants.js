@@ -26,7 +26,9 @@
  */
 export const BRANDS = [
   { token: 'paypal', domains: ['paypal.com', 'paypal.me'] },
-  { token: 'microsoft', domains: ['microsoft.com', 'asp.net', 'dot.net', 'visualstudio.com', 'live.com', 'outlook.com', 'office.com', 'microsoftonline.com', 'office365.com', 'msn.com', 'windows.com', 'xbox.com', 'azure.com', 'sharepoint.com', 'onedrive.com', 'bing.com', 'skype.com'] },
+  // assetDomains: CDNs that serve the brand's own sign-in page. A page on any
+  // other domain that loads from them is a copied (or reverse-proxied) login.
+  { token: 'microsoft', assetDomains: ['msftauth.net', 'msauth.net', 'msauthimages.net'], domains: ['microsoft.com', 'asp.net', 'dot.net', 'visualstudio.com', 'live.com', 'outlook.com', 'office.com', 'microsoftonline.com', 'office365.com', 'msn.com', 'windows.com', 'xbox.com', 'azure.com', 'sharepoint.com', 'onedrive.com', 'bing.com', 'skype.com'] },
   { token: 'office365', domains: ['office.com', 'microsoft.com', 'office365.com'] },
   { token: 'outlook', generic: true, domains: ['outlook.com', 'live.com', 'microsoft.com', 'office.com'] },
   { token: 'google', domains: ['google.com', 'gmail.com', 'youtube.com', 'goo.gl', 'googleapis.com', 'gstatic.com', 'withgoogle.com', 'google.co.uk', 'google.de', 'google.fi', 'googleusercontent.com', 'g.co', 'goog'] },
@@ -149,6 +151,9 @@ export const HOMOGLYPHS = {
  */
 export const WEIGHTS = {
   // per-link
+  REDIRECT_VIA: 10,          // destination hidden in a query parameter (open redirect / tracker)
+  OAUTH_REDIRECT: 30,        // identity-provider sign-in link that forwards to an outside site
+  OAUTH_SILENT: 15,          // ... with prompt=none: the user never sees a real sign-in page
   TYPOSQUAT: 45,
   HOMOGRAPH: 35,
   HOMOGRAPH_BRAND: 55,
@@ -176,6 +181,8 @@ export const WEIGHTS = {
 
 /** Human readable labels + short explanations for every reason id. */
 export const REASON_LABELS = {
+  'redirect-via': { label: 'Link redirects through another site', help: 'The real destination is passed as a parameter to an intermediate site, which forwards you there.' },
+  'oauth-redirect': { label: 'Sign-in link forwards to an outside site', help: 'The link starts on a real sign-in page (e.g. Microsoft) but is set up to send you on to an unrelated site, a trick used by account-takeover kits.' },
   'typosquat': { label: 'Look-alike domain', help: 'The domain closely resembles a well-known brand but is not owned by it.' },
   'homograph': { label: 'Internationalised (punycode) domain', help: 'The domain uses non-Latin characters that can be made to look like Latin letters.' },
   'homograph-brand': { label: 'Homograph impersonating a brand', help: 'After decoding, the domain visually mimics a well-known brand.' },
