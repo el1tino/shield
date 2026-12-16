@@ -38,6 +38,8 @@ function start() {
   let currentUrl = location.href;
 
   const scanned = new WeakMap();     // anchor -> { href, verdict }
+  const counted = new WeakSet();     // anchors already counted in "links scanned"
+  const verdictCache = new Map();    // href + text -> verdict (many anchors share an href)
   const flaggedByHref = new Map();   // href -> verdict (+text)
   const reportedHrefs = new Set();
   const allowedOnce = new Set();     // hrefs the user chose to proceed to
@@ -75,6 +77,7 @@ function start() {
     if (!context || !context.settings) {
       context = { settings: {}, whitelist: [], threatEntries: [], siteEnabled: true };
     }
+    verdictCache.clear();
     rules = createRules({
       sensitivity: context.settings.sensitivity,
       suspiciousTlds: context.settings.suspiciousTlds,
@@ -108,20 +111,27 @@ function start() {
     const prev = scanned.get(a);
     if (prev && prev.href === href) return;
 
-    let verdict = scoreLink({ href, text: anchorText(a), pageUrl: location.href }, rules);
+    const text = anchorText(a);
+    const cacheKey = href + '\u0000' + text;
+    let verdict = verdictCache.get(cacheKey);
+    if (!verdict) {
+      verdict = scoreLink({ href, text, pageUrl: location.href }, rules);
+      if (verdictCache.size > 5000) verdictCache.clear();
+      verdictCache.set(cacheKey, verdict);
+    }
     // Same-site links: heuristics are about *outbound* destinations; the page
     // itself is judged by the page-level analysis. Threat-list hits still count.
     if (verdict.source === 'heuristic' && verdict.registrable === pageRegistrable) {
       verdict = { ...verdict, score: 0, level: 'safe', reasons: [], source: 'clean' };
     }
     scanned.set(a, { href, verdict });
-    scannedTotal += 1;
-    scannedSinceReport += 1;
+    // Rescans (settings changed, SPA navigation) do not inflate the statistics.
+    if (!counted.has(a)) { counted.add(a); scannedTotal += 1; scannedSinceReport += 1; }
 
     if (isFlagged(verdict)) {
       if (context.settings.showBadges !== false) ui.addBadge(a, verdict); else { a.dataset.linkShield = verdict.level; a.dataset.linkShieldSource = verdict.source; }
       if (!flaggedByHref.has(href)) {
-        const entry = { ...verdict, text: anchorText(a) };
+        const entry = { ...verdict, text };
         flaggedByHref.set(href, entry);
         if (!reportedHrefs.has(href)) { reportedHrefs.add(href); pendingNewFlagged.push(entry); }
       }
@@ -182,7 +192,7 @@ function start() {
       ui.showBanner(verdict, {
         onDismiss: () => { bannerDismissedFor = location.href; },
         onReport: async () => {
-          await browser.runtime.sendMessage({ type: MSG.THREAT_LIST_ADD, entries: [{ value: location.hostname, type: 'domain', category: 'phishing', note: 'Reported from page banner' }] }).catch(() => {});
+          await browser.runtime.sendMessage({ type: MSG.REPORT_PAGE, note: 'Reported from page banner' }).catch(() => {});
         },
       });
     } else if (!verdict.flagged) {
@@ -281,7 +291,13 @@ function start() {
   function onClick(e) {
     if (!context || !rules || context.siteEnabled === false) return;
     if (context.settings.showInterstitial === false) return;
-    const a = e.target?.closest?.('a[href]');
+    // Primary click, or middle-click via auxclick. Right-click must stay free
+    // so the user can reach "Check this link with Link Shield".
+    if (e.type === 'click' && e.button !== 0) return;
+    if (e.type === 'auxclick' && e.button !== 1) return;
+    // composedPath() also finds anchors inside open shadow roots of web components.
+    const a = e.composedPath().find((n) => n instanceof Element && n.matches('a[href]'))
+      || e.target?.closest?.('a[href]');
     if (!a) return;
     const href = a.href;
     if (allowedOnce.has(href)) return;
@@ -346,8 +362,9 @@ function start() {
   }
 
   mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
-  document.addEventListener('click', onClick, true);
-  document.addEventListener('auxclick', onClick, true);
+  // Capture on window, the earliest point a content script can see a click.
+  window.addEventListener('click', onClick, true);
+  window.addEventListener('auxclick', onClick, true);
   window.addEventListener('popstate', checkNavigation);
   window.addEventListener('hashchange', checkNavigation);
   window.addEventListener('pagehide', () => { if (reportTimer) { clearTimeout(reportTimer); reportTimer = null; sendReport(); } });

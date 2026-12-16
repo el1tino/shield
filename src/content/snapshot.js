@@ -51,9 +51,12 @@ export function collectLogoAlts(doc = document) {
       if (out.size > 12) return [...out];
     }
   }
-  // First three images on the page are usually the masthead.
-  for (const img of [...doc.images].slice(0, 3)) if (img.alt?.trim()) out.add(img.alt.trim().slice(0, 120));
   return [...out];
+}
+
+/** Alt text of the first images: often the masthead, but also article photos (weak evidence). */
+export function collectLeadImageAlts(doc = document) {
+  return [...doc.images].slice(0, 3).map((img) => (img.alt || '').trim().slice(0, 120)).filter(Boolean);
 }
 
 export function collectHeadings(doc = document) {
@@ -72,7 +75,9 @@ export function detectInspectionBlocking(doc = document) {
 
   let contextMenuBlocked = false;
   try {
-    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    // Off-screen coordinates so web apps with custom context menus (docs
+    // editors, webmail) do not visibly open them in response to the probe.
+    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: -10000, clientY: -10000 });
     contextMenuBlocked = !target.dispatchEvent(ev);
   } catch { /* ignore */ }
   if (!contextMenuBlocked) {
@@ -98,14 +103,23 @@ export function detectInspectionBlocking(doc = document) {
   return { contextMenuBlocked, keydownBlocked };
 }
 
-export function buildSnapshot(doc = document) {
+/**
+ * @param {Document} doc
+ * @param {{probeInspection?: boolean}} [opts] probeInspection is only worth
+ *   its side effects (page handlers run) when the page collects a password;
+ *   inspection blocking is a supporting signal for credential harvesting.
+ */
+export function buildSnapshot(doc = document, { probeInspection } = {}) {
+  const forms = collectForms(doc);
+  const probe = probeInspection ?? forms.some((f) => f.hasPassword);
   return {
     url: doc.location.href,
     title: doc.title || '',
     meta: collectMeta(doc),
     logoAlts: collectLogoAlts(doc),
+    leadImageAlts: collectLeadImageAlts(doc),
     headings: collectHeadings(doc),
-    forms: collectForms(doc),
-    ...detectInspectionBlocking(doc),
+    forms,
+    ...(probe ? detectInspectionBlocking(doc) : { contextMenuBlocked: false, keydownBlocked: false }),
   };
 }

@@ -24,3 +24,6 @@ main { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; fle
 .popup-footer { display: flex; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--ls-border); background: var(--ls-surface); }
 .popup-footer .btn { flex: 1; justify-content: center; }
 #btn-rescan { flex: 0 0 auto; }
+
+.site-actions { margin-top: 8px; }
+.site-actions .btn { flex: 1; justify-content: center; }

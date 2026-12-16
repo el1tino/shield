@@ -42,6 +42,10 @@
         <div><strong id="count-blocked">0</strong><span class="small muted">threat list</span></div>
       </div>
       <p class="small muted" id="status-line">Waiting for scan results…</p>
+      <div class="btn-row site-actions" id="site-actions" hidden>
+        <button class="btn sm" id="btn-trust" title="Whitelist this site's domain (fixes false positives)">Trust this site</button>
+        <button class="btn sm danger" id="btn-report" title="Add this page to your threat list">Report as phishing</button>
+      </div>
     </section>
 
     <section class="card">

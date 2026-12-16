@@ -9,6 +9,7 @@
  */
 import browser from 'webextension-polyfill';
 import { DEFAULT_SUSPICIOUS_TLDS, DEFAULT_SHORTENERS } from '../engine/constants.js';
+import { HISTORY_CAP, mergeHistory, createSerialQueue, normalizeWhitelistEntry } from './historyModel.js';
 
 export const KEYS = {
   SETTINGS: 'settings',
@@ -21,8 +22,11 @@ export const KEYS = {
   TEMP_ALLOW: 'tempAllow',           // { [domain]: expiresAt }
 };
 
-export const HISTORY_CAP = 2000;
+export { HISTORY_CAP };
 export const DAILY_RETENTION_DAYS = 90;
+
+/** Every read-modify-write below goes through this queue (see historyModel.js). */
+export const serial = createSerialQueue();
 
 export const DEFAULT_SETTINGS = {
   sensitivity: 'medium',            // low | medium | high
@@ -54,18 +58,32 @@ export async function getSettings() {
   return { ...DEFAULT_SETTINGS, ...s, remoteList: { ...DEFAULT_SETTINGS.remoteList, ...(s.remoteList || {}) } };
 }
 
-export async function setSettings(patch) {
-  const current = await getSettings();
-  const next = { ...current, ...patch };
-  await set(KEYS.SETTINGS, next);
-  return next;
+export function setSettings(patch) {
+  return serial(async () => {
+    const current = await getSettings();
+    const next = { ...current, ...patch };
+    await set(KEYS.SETTINGS, next);
+    return next;
+  });
 }
 
 export const getWhitelist = () => get(KEYS.WHITELIST, []);
-export const setWhitelist = (list) => set(KEYS.WHITELIST, [...new Set(list.map((d) => d.toLowerCase().trim()).filter(Boolean))]);
+export const setWhitelist = (list) => set(KEYS.WHITELIST, [...new Set(list.map(normalizeWhitelistEntry).filter(Boolean))]);
+
+/**
+ * Read-modify-write the threat list atomically.
+ * @param {(entries: object[]) => object[]} fn
+ */
+export function updateThreatEntries(fn) {
+  return serial(async () => {
+    const before = await get(KEYS.THREAT_ENTRIES, []);
+    const after = await fn(before);
+    await set(KEYS.THREAT_ENTRIES, after);
+    return { before, after };
+  });
+}
 
 export const getThreatEntries = () => get(KEYS.THREAT_ENTRIES, []);
-export const setThreatEntries = (entries) => set(KEYS.THREAT_ENTRIES, entries);
 export const getThreatSources = () => get(KEYS.THREAT_SOURCES, {});
 export const setThreatSources = (s) => set(KEYS.THREAT_SOURCES, s);
 
@@ -77,23 +95,29 @@ export const setTempAllow = (map) => set(KEYS.TEMP_ALLOW, map);
 
 /* ----------------------------------------------------------- history */
 
-/** Append scan events, rotating the oldest beyond HISTORY_CAP. */
-export async function appendHistory(events) {
-  if (!events.length) return;
-  const history = await get(KEYS.HISTORY, []);
-  const next = history.concat(events);
-  if (next.length > HISTORY_CAP) next.splice(0, next.length - HISTORY_CAP);
-  await set(KEYS.HISTORY, next);
+/**
+ * Append scan events (deduplicated, rotated beyond HISTORY_CAP).
+ * @returns {Promise<object[]>} the events that were actually stored
+ */
+export function appendHistory(events) {
+  if (!events.length) return Promise.resolve([]);
+  return serial(async () => {
+    const { history, added } = mergeHistory(await get(KEYS.HISTORY, []), events);
+    if (added.length) await set(KEYS.HISTORY, history);
+    return added;
+  });
 }
 
 export const getHistory = () => get(KEYS.HISTORY, []);
 export const clearHistory = () => set(KEYS.HISTORY, []);
 
-export async function updateHistoryWhere(pred, patch) {
-  const history = await get(KEYS.HISTORY, []);
-  let changed = false;
-  for (const h of history) if (pred(h)) { Object.assign(h, patch); changed = true; }
-  if (changed) await set(KEYS.HISTORY, history);
+export function updateHistoryWhere(pred, patch) {
+  return serial(async () => {
+    const history = await get(KEYS.HISTORY, []);
+    let changed = false;
+    for (const h of history) if (pred(h)) { Object.assign(h, patch); changed = true; }
+    if (changed) await set(KEYS.HISTORY, history);
+  });
 }
 
 /* ------------------------------------------------------------- daily */
@@ -103,7 +127,12 @@ export function dayKey(ts = Date.now()) {
 }
 
 /** Daily aggregates survive history rotation so trend charts stay accurate. */
-export async function bumpDaily({ scanned = 0, flagged = 0, threat = 0, heuristic = 0, page = 0 }) {
+export function bumpDaily(counts) {
+  return serial(() => bumpDailyUnsafe(counts));
+}
+
+async function bumpDailyUnsafe({ scanned = 0, flagged = 0, threat = 0, heuristic = 0, page = 0 }) {
+  if (!scanned && !flagged && !threat && !heuristic && !page) return;
   const daily = await get(KEYS.DAILY, {});
   const k = dayKey();
   const d = daily[k] || { scanned: 0, flagged: 0, threat: 0, heuristic: 0, page: 0 };

@@ -64,14 +64,15 @@ async function copyStatic(outDir) {
 async function writeManifest(target, outDir) {
   const base = JSON.parse(await fs.readFile(path.join(root, 'src/manifests/base.json'), 'utf8'));
   const overlay = JSON.parse(await fs.readFile(path.join(root, `src/manifests/${target}.json`), 'utf8'));
-  const manifest = { ...base, ...overlay };
+  // package.json is the single source of truth for the version.
+  const { version } = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
+  const manifest = { ...base, ...overlay, version };
   if (variant === 'e2e') {
     // Playwright cannot click through a permission prompt, so the e2e build
     // grants host access up front; the code path exercised is identical to
     // the user granting "always-on" protection from the popup.
     manifest.host_permissions = ['<all_urls>'];
-    if (target === 'chrome') delete manifest.optional_host_permissions;
-    if (target === 'firefox') delete manifest.optional_permissions;
+    delete manifest.optional_host_permissions;
   }
   await fs.writeFile(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
 }
@@ -86,13 +87,14 @@ async function buildTarget(target) {
     outdir: outDir,
     bundle: true,
     format: 'iife',
-    target: target === 'firefox' ? ['firefox109'] : ['chrome116'],
+    target: target === 'firefox' ? ['firefox140'] : ['chrome116'],
     sourcemap: watch ? 'inline' : false,
     minify: false,
     legalComments: 'none',
     logLevel: 'info',
     define: {
       __BROWSER__: JSON.stringify(target),
+      __E2E__: JSON.stringify(variant === 'e2e'),
       __VERSION__: JSON.stringify(JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')).version),
     },
   });

@@ -21,6 +21,7 @@ const MAX_REGEX_RULES = 900;
 /** Stay under Chrome's "safe" dynamic rule budget (5000). */
 export const MAX_BLOCK_RULES = 4500;
 export const TEMP_ALLOW_MINUTES = 15;
+export const TEMP_ALLOW_ALARM = 'ls-temp-allow-expiry';
 
 function escapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -84,6 +85,13 @@ export async function syncRules() {
     removeRuleIds: existing.map((r) => r.id),
     addRules: [...rules, ...allowRules],
   });
+
+  // Wake up when the *earliest* temporary allowance expires (one alarm name,
+  // so creating it again simply moves it).
+  const nextExpiry = Math.min(...Object.values(tempAllow));
+  if (Number.isFinite(nextExpiry)) await browser.alarms.create(TEMP_ALLOW_ALARM, { when: nextExpiry + 1000 });
+  else await browser.alarms.clear(TEMP_ALLOW_ALARM);
+
   return { count: rules.length, allow: allowRules.length, mode: hostAccess ? 'redirect' : 'block' };
 }
 
@@ -94,6 +102,5 @@ export async function allowTemporarily(domain) {
   tempAllow[domain.toLowerCase()] = expiresAt;
   await setTempAllow(tempAllow);
   await syncRules();
-  await browser.alarms.create('ls-temp-allow-expiry', { when: expiresAt + 1000 });
   return expiresAt;
 }

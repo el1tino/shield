@@ -55,6 +55,7 @@ async function refresh() {
   $('#status-line').textContent = state
     ? (state.enabled === false ? 'Link Shield is disabled on this site.' : `Last scan ${new Date(state.updatedAt).toLocaleTimeString()}`)
     : (alwaysOn ? 'No scan results yet for this tab — the page may still be loading, or it cannot be scanned (browser pages).' : 'Not scanned yet. Click "Scan this page".');
+  $('#site-actions').hidden = !hostname || !/^https?:/.test(tab.url || '');
   const toggle = $('#site-toggle');
   toggle.checked = state ? state.enabled !== false : true;
   toggle.disabled = !hostname;
@@ -94,6 +95,17 @@ async function init() {
     if (!hostname) return;
     await send(MSG.SET_SITE_ENABLED, { hostname, enabled: e.target.checked });
     $('#site-toggle-label').textContent = e.target.checked ? 'Protecting this site' : 'Paused on this site';
+    setTimeout(refresh, 600);
+  });
+  $('#btn-trust').addEventListener('click', async () => {
+    const res = await send(MSG.TRUST_SITE, { hostname });
+    $('#status-line').textContent = res?.ok ? `${res.domain} added to your whitelist.` : (res?.error || 'Could not update the whitelist.');
+    setTimeout(refresh, 600);
+  });
+  $('#btn-report').addEventListener('click', async () => {
+    if (!confirm(`Add ${hostname} to your threat list?`)) return;
+    const res = await send(MSG.REPORT_PAGE, { pageUrl: tab?.url, note: 'Reported from popup' });
+    $('#status-line').textContent = res?.added ? 'Added to your threat list.' : 'Already on your threat list.';
     setTimeout(refresh, 600);
   });
   $('#btn-dashboard').addEventListener('click', () => openExtensionPage('dashboard/dashboard.html'));

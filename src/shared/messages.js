@@ -7,6 +7,7 @@ export const MSG = {
   GET_CONTEXT: 'ls:get-context',          // settings + whitelist + threat entries + per-site state
   SCAN_RESULT: 'ls:scan-result',          // flagged links + page verdict for a tab
   INTERSTITIAL_SHOWN: 'ls:interstitial',  // user hit an interstitial
+  REPORT_PAGE: 'ls:report-page',          // "Report as phishing" from the page banner
   // popup/dashboard/options -> background
   GET_TAB_STATE: 'ls:get-tab-state',
   RESCAN_TAB: 'ls:rescan-tab',
@@ -17,8 +18,8 @@ export const MSG = {
   SET_WHITELIST: 'ls:set-whitelist',
   GET_HISTORY: 'ls:get-history',
   CLEAR_HISTORY: 'ls:clear-history',
-  GET_STATS: 'ls:get-stats',
   SET_SITE_ENABLED: 'ls:set-site-enabled',
+  TRUST_SITE: 'ls:trust-site',            // popup: whitelist the current site's registrable domain
   THREAT_LIST_GET: 'ls:tl-get',
   THREAT_LIST_ADD: 'ls:tl-add',
   THREAT_LIST_REMOVE: 'ls:tl-remove',
@@ -35,6 +36,16 @@ export const MSG = {
   // background -> pages
   DATA_CHANGED: 'ls:data-changed',
 };
+
+/**
+ * Messages a content script may send. Content scripts run inside web pages
+ * the extension considers potentially hostile, so they get the narrowest
+ * interface: everything else (settings, whitelist, threat-list edits,
+ * history) is reserved for the extension's own pages.
+ */
+export const CONTENT_SCRIPT_MESSAGES = new Set([
+  MSG.GET_CONTEXT, MSG.SCAN_RESULT, MSG.INTERSTITIAL_SHOWN, MSG.REPORT_PAGE,
+]);
 
 export const SOURCE_LABELS = {
   'threat-list': 'Blocked — matched your threat list',

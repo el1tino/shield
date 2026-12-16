@@ -1,16 +1,25 @@
 /**
  * Link Shield — background service worker (Chrome) / background script (Firefox).
  *
- * Design rule: MV3 workers are non-persistent and can be terminated between
- * events. Nothing here relies on in-memory state; every handler reads what it
- * needs from storage and writes back. Listeners are registered synchronously
- * at the top level so they are re-attached whenever the worker wakes up.
+ * Design rules:
+ *  - MV3 workers are non-persistent and can be terminated between events.
+ *    Nothing here relies on in-memory state; every handler reads what it
+ *    needs from storage and writes back. Listeners are registered
+ *    synchronously at the top level so they re-attach whenever the worker
+ *    wakes up.
+ *  - Content scripts run inside pages that may be hostile. They get a narrow
+ *    message interface (CONTENT_SCRIPT_MESSAGES); everything that changes
+ *    settings or lists is only accepted from the extension's own pages.
  */
 import browser from 'webextension-polyfill';
-import { MSG } from '../shared/messages.js';
+import { MSG, CONTENT_SCRIPT_MESSAGES } from '../shared/messages.js';
 import * as store from '../shared/storage.js';
-import { createRules, scoreLink, makeEntry, dedupe, parseImport, splitHostname } from '../engine/index.js';
-import { syncRules, allowTemporarily } from './dnr.js';
+import { stripPageUrl } from '../shared/historyModel.js';
+import {
+  createRules, scoreLink, makeEntry, dedupe, parseImport, splitHostname, matchThreatList, buildIndex,
+  suggestThreatIndicator, HOSTING_SUFFIXES,
+} from '../engine/index.js';
+import { syncRules, allowTemporarily, TEMP_ALLOW_ALARM } from './dnr.js';
 import { REMOTE_ALARM, scheduleRemoteAlarm, updateRemoteList } from './remoteList.js';
 import { ensureContentScriptRegistration, injectInto, messageTab } from './contentScripts.js';
 
@@ -20,6 +29,7 @@ const MENU_SCAN_PAGE = 'ls-scan-page';
 
 const BADGE_COLORS = { safe: '#16a34a', suspicious: '#d97706', high: '#dc2626', critical: '#7f1d1d' };
 const LEVEL_ORDER = ['safe', 'suspicious', 'high', 'critical'];
+const EXTENSION_ORIGIN = browser.runtime.getURL('');
 
 /* ------------------------------------------------------------ lifecycle */
 
@@ -55,8 +65,7 @@ browser.contextMenus.onClicked.addListener(async (info, tab) => {
       const verdict = await checkUrl(info.linkUrl, { pageUrl: info.pageUrl, origin: 'context-menu' });
       await messageTab(tab.id, { type: MSG.SHOW_LINK_RESULT, verdict });
     } else if (info.menuItemId === MENU_REPORT_PAGE && info.pageUrl) {
-      const host = new URL(info.pageUrl).hostname;
-      await addThreatEntries([{ value: host, type: 'domain', category: 'phishing', note: 'Reported via context menu', source: 'manual' }]);
+      await reportPage(info.pageUrl, 'Reported via context menu');
       await messageTab(tab.id, { type: MSG.CONTEXT_CHANGED }).catch(() => {});
     } else if (info.menuItemId === MENU_SCAN_PAGE) {
       await injectInto(tab.id);
@@ -87,10 +96,11 @@ function historyEvent(verdict, { type = 'link', pageUrl = '', text = '', origin 
     id: 'ev_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
     ts: Date.now(),
     type,
-    url: verdict.href,
+    // A flagged *page* is the user's own browsing location: store it minimised.
+    url: type === 'page' ? stripPageUrl(verdict.href) : verdict.href,
     domain: verdict.hostname,
     unicodeDomain: verdict.unicodeHostname,
-    page: pageUrl,
+    page: stripPageUrl(pageUrl),
     pageDomain,
     text: String(text || '').slice(0, 120),
     score: verdict.score,
@@ -102,26 +112,43 @@ function historyEvent(verdict, { type = 'link', pageUrl = '', text = '', origin 
   };
 }
 
+/** Log events (deduplicated) and bump the daily counters for what was actually new. */
+async function recordEvents(events, scanned = 0) {
+  const settings = await store.getSettings();
+  const stored = settings.historyEnabled ? await store.appendHistory(events) : events;
+  const flaggedEvents = stored.filter((e) => e.level !== 'safe' || e.source === 'threat-list');
+  await store.bumpDaily({
+    scanned,
+    flagged: flaggedEvents.length,
+    threat: flaggedEvents.filter((e) => e.source === 'threat-list').length,
+    heuristic: flaggedEvents.filter((e) => e.source === 'heuristic').length,
+    page: flaggedEvents.filter((e) => e.source === 'page').length,
+  });
+  if (stored.length) browser.runtime.sendMessage({ type: MSG.DATA_CHANGED }).catch(() => {});
+  return stored;
+}
+
 /** Score a URL on demand (context menu, dashboard re-check, warning page). */
 async function checkUrl(url, { pageUrl = '', origin = 'recheck', log = true } = {}) {
   const rules = await buildRules();
   const verdict = scoreLink({ href: url, text: '', pageUrl }, rules);
-  if (log) {
-    const settings = await store.getSettings();
-    if (settings.historyEnabled) await store.appendHistory([historyEvent(verdict, { pageUrl, origin })]);
-    await store.bumpDaily({ scanned: 1, flagged: verdict.level !== 'safe' ? 1 : 0, threat: verdict.source === 'threat-list' ? 1 : 0, heuristic: verdict.source === 'heuristic' && verdict.level !== 'safe' ? 1 : 0 });
-  }
+  if (log) await recordEvents([historyEvent(verdict, { pageUrl, origin })], 1);
   return verdict;
 }
 
 async function addThreatEntries(items, source = 'manual') {
   const now = Date.now();
   const entries = items.map((i) => makeEntry({ ...i, source: i.source || source }, now)).filter(Boolean);
-  const existing = await store.getThreatEntries();
-  const merged = dedupe([...existing, ...entries]);
-  await store.setThreatEntries(merged);
+  const { before, after } = await store.updateThreatEntries((existing) => dedupe([...existing, ...entries]));
   await afterThreatListChange();
-  return { added: merged.length - existing.length, total: merged.length, invalid: items.length - entries.length };
+  return { added: after.length - before.length, total: after.length, invalid: items.length - entries.length };
+}
+
+/** Report a page: domain for attacker domains, exact URL on shared/brand platforms. */
+async function reportPage(pageUrl, note) {
+  const indicator = suggestThreatIndicator(pageUrl, { hostingSuffixes: [...HOSTING_SUFFIXES] });
+  if (!indicator) return { added: 0, invalid: 1 };
+  return addThreatEntries([{ ...indicator, category: 'phishing', note }]);
 }
 
 async function afterThreatListChange() {
@@ -147,6 +174,7 @@ async function updateBadge(tabId, state) {
     await browser.action.setBadgeText({ tabId, text: count ? String(count) : '' });
     await browser.action.setBadgeBackgroundColor({ tabId, color: BADGE_COLORS[top] });
     if (browser.action.setBadgeTextColor) await browser.action.setBadgeTextColor({ tabId, color: '#ffffff' });
+    await browser.action.setTitle({ tabId, title: count ? `Link Shield: ${count} finding${count > 1 ? 's' : ''} on this page` : 'Link Shield' });
   } catch { /* tab gone */ }
 }
 
@@ -155,9 +183,8 @@ async function updateBadge(tabId, state) {
 async function handleScanResult(msg, sender) {
   const tabId = sender.tab?.id;
   if (tabId === undefined) return;
-  const settings = await store.getSettings();
   const state = {
-    url: msg.pageUrl,
+    url: stripPageUrl(msg.pageUrl),
     hostname: msg.hostname,
     flagged: (msg.flagged || []).slice(0, 300),
     page: msg.page || null,
@@ -172,17 +199,7 @@ async function handleScanResult(msg, sender) {
   const events = [];
   for (const f of delta.newFlagged || []) events.push(historyEvent(f, { type: 'link', pageUrl: msg.pageUrl, text: f.text, origin: 'scan' }));
   if (delta.pageNew && msg.page?.flagged) events.push(historyEvent(msg.page, { type: 'page', pageUrl: msg.pageUrl, origin: 'scan' }));
-  if (settings.historyEnabled && events.length) await store.appendHistory(events);
-
-  const newFlagged = delta.newFlagged || [];
-  await store.bumpDaily({
-    scanned: delta.scanned || 0,
-    flagged: newFlagged.length + (delta.pageNew && msg.page?.flagged ? 1 : 0),
-    threat: newFlagged.filter((f) => f.source === 'threat-list').length + (delta.pageNew && msg.page?.source === 'threat-list' ? 1 : 0),
-    heuristic: newFlagged.filter((f) => f.source === 'heuristic').length,
-    page: delta.pageNew && msg.page?.flagged && msg.page.source === 'page' ? 1 : 0,
-  });
-  if (events.length) browser.runtime.sendMessage({ type: MSG.DATA_CHANGED }).catch(() => {});
+  await recordEvents(events, delta.scanned || 0);
 }
 
 /* ---------------------------------------------------------- tab events */
@@ -201,7 +218,7 @@ browser.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === REMOTE_ALARM) {
     await updateRemoteList();
     await afterThreatListChange();
-  } else if (alarm.name === 'ls-temp-allow-expiry') {
+  } else if (alarm.name === TEMP_ALLOW_ALARM) {
     await syncRules();
   }
 });
@@ -226,16 +243,20 @@ const handlers = {
   },
   async [MSG.SCAN_RESULT](msg, sender) { await handleScanResult(msg, sender); return { ok: true }; },
   async [MSG.INTERSTITIAL_SHOWN](msg, sender) {
-    const settings = await store.getSettings();
-    if (settings.historyEnabled && msg.verdict) {
-      await store.appendHistory([historyEvent(msg.verdict, { pageUrl: sender.tab?.url || msg.pageUrl, origin: 'interstitial' })]);
-    }
+    if (msg.verdict) await recordEvents([historyEvent(msg.verdict, { pageUrl: sender.tab?.url || '', origin: 'interstitial' })]);
     return { ok: true };
+  },
+  async [MSG.REPORT_PAGE](msg, sender) {
+    // From a content script the page is identified by the browser
+    // (sender.tab.url), never by the message. The popup has no tab of its
+    // own and passes the active tab's URL explicitly.
+    const pageUrl = isExtensionPage(sender) ? String(msg.pageUrl || '') : (sender.tab?.url || '');
+    return reportPage(pageUrl, String(msg.note || 'Reported from page banner').slice(0, 200));
   },
 
   async [MSG.GET_TAB_STATE](msg) {
     const state = await store.getTabState(msg.tabId);
-    const alwaysOn = await ensureContentScriptRegistration().catch(() => false);
+    const alwaysOn = await browser.permissions.contains({ origins: ['<all_urls>'] }).catch(() => false);
     return { state, alwaysOn };
   },
   async [MSG.SCAN_ACTIVE_TAB](msg) {
@@ -262,6 +283,15 @@ const handlers = {
     await broadcastContextChanged();
     return { ok: true };
   },
+  async [MSG.TRUST_SITE](msg) {
+    const { registrable } = splitHostname(String(msg.hostname || ''));
+    if (!registrable) return { ok: false, error: 'No site to trust' };
+    const whitelist = await store.getWhitelist();
+    await store.setWhitelist([...whitelist, registrable]);
+    await store.updateHistoryWhere((h) => h.domain === registrable || h.domain.endsWith('.' + registrable), { whitelisted: true });
+    await afterThreatListChange();
+    return { ok: true, domain: registrable };
+  },
 
   async [MSG.GET_SETTINGS]() { return store.getSettings(); },
   async [MSG.SET_SETTINGS](msg) {
@@ -273,11 +303,12 @@ const handlers = {
   async [MSG.GET_WHITELIST]() { return store.getWhitelist(); },
   async [MSG.SET_WHITELIST](msg) {
     await store.setWhitelist(msg.whitelist || []);
+    const saved = await store.getWhitelist();
     if (msg.markHistory) {
-      await store.updateHistoryWhere((h) => (msg.whitelist || []).some((d) => h.domain === d || h.domain.endsWith('.' + d)), { whitelisted: true });
+      await store.updateHistoryWhere((h) => saved.some((d) => h.domain === d || h.domain.endsWith('.' + d)), { whitelisted: true });
     }
     await afterThreatListChange();
-    return store.getWhitelist();
+    return saved;
   },
   async [MSG.GET_HISTORY]() { return store.getHistory(); },
   async [MSG.CLEAR_HISTORY]() { await store.clearHistory(); await store.clearDaily(); browser.runtime.sendMessage({ type: MSG.DATA_CHANGED }).catch(() => {}); return { ok: true }; },
@@ -286,18 +317,16 @@ const handlers = {
     const [entries, sources, settings] = await Promise.all([store.getThreatEntries(), store.getThreatSources(), store.getSettings()]);
     return { entries, sources, remoteList: settings.remoteList };
   },
-  async [MSG.THREAT_LIST_ADD](msg) { return addThreatEntries(msg.entries || [], msg.source || 'manual'); },
+  async [MSG.THREAT_LIST_ADD](msg) { return addThreatEntries(msg.entries || [], 'manual'); },
   async [MSG.THREAT_LIST_REMOVE](msg) {
     const ids = new Set(msg.ids || []);
-    const entries = await store.getThreatEntries();
-    await store.setThreatEntries(entries.filter((e) => !ids.has(e.id)));
+    await store.updateThreatEntries((entries) => entries.filter((e) => !ids.has(e.id)));
     await afterThreatListChange();
     return { ok: true };
   },
   async [MSG.THREAT_LIST_CLEAR_SOURCE](msg) {
-    const entries = await store.getThreatEntries();
     const isTarget = (e) => (msg.source === 'remote' ? e.source.startsWith('remote:') : e.source === msg.source);
-    await store.setThreatEntries(entries.filter((e) => !isTarget(e)));
+    await store.updateThreatEntries((entries) => entries.filter((e) => !isTarget(e)));
     if (msg.source === 'remote' || msg.source?.startsWith('remote:')) {
       const sources = await store.getThreatSources();
       for (const k of Object.keys(sources)) if (msg.source === 'remote' || k === msg.source) delete sources[k];
@@ -308,20 +337,16 @@ const handlers = {
   },
   async [MSG.THREAT_LIST_IMPORT](msg) {
     const { entries, errors } = parseImport(msg.text, { source: 'import' });
-    const existing = await store.getThreatEntries();
-    const merged = dedupe([...existing, ...entries]);
-    await store.setThreatEntries(merged);
+    const { before, after } = await store.updateThreatEntries((existing) => dedupe([...existing, ...entries]));
     await afterThreatListChange();
-    return { added: merged.length - existing.length, parsed: entries.length, invalid: errors.length, errors: errors.slice(0, 20) };
+    return { added: after.length - before.length, parsed: entries.length, invalid: errors.length, errors: errors.slice(0, 20) };
   },
   async [MSG.THREAT_LIST_SET_REMOTE](msg) {
     const settings = await store.getSettings();
     const remoteList = { ...settings.remoteList, ...msg.remoteList };
     await store.setSettings({ remoteList });
+    // Disabling stops the alarm but keeps the feed's entries; the user clears them explicitly.
     await scheduleRemoteAlarm();
-    if (!remoteList.enabled) {
-      // Keep entries but stop the alarm; the user can clear the source explicitly.
-    }
     return remoteList;
   },
   async [MSG.THREAT_LIST_UPDATE_NOW]() {
@@ -334,9 +359,17 @@ const handlers = {
     return checkUrl(msg.url, { pageUrl: msg.pageUrl || '', origin: msg.origin || 'recheck', log: msg.log !== false });
   },
   async [MSG.ALLOW_BLOCKED_ONCE](msg) {
-    const host = new URL(msg.url).hostname;
-    const { registrable } = splitHostname(host);
-    const expiresAt = await allowTemporarily(registrable);
+    // The warning page is web-accessible, so any site can open it with a
+    // crafted #u= value. Only grant a temporary allow for an http(s) URL that
+    // really is on the threat list as a domain entry; never for an empty host
+    // (which would have produced an allow-everything rule).
+    let url;
+    try { url = new URL(String(msg.url || '')); } catch { return { ok: false, error: 'Invalid URL' }; }
+    if (!/^https?:$/.test(url.protocol) || !url.hostname) return { ok: false, error: 'Only http(s) URLs can be allowed' };
+    const hit = matchThreatList(url.href, buildIndex(await store.getThreatEntries()));
+    if (!hit || hit.type !== 'domain') return { ok: false, error: 'This address is not blocked by your threat list' };
+    const { registrable } = splitHostname(url.hostname);
+    const expiresAt = await allowTemporarily(registrable || url.hostname);
     return { ok: true, expiresAt };
   },
   async [MSG.PERMISSIONS_CHANGED]() {
@@ -346,9 +379,18 @@ const handlers = {
   },
 };
 
+/** Extension pages (popup, dashboard, options, …) vs content scripts in web pages. */
+function isExtensionPage(sender) {
+  return typeof sender?.url === 'string' && sender.url.startsWith(EXTENSION_ORIGIN) && (!sender.tab || sender.tab.url?.startsWith(EXTENSION_ORIGIN));
+}
+
 browser.runtime.onMessage.addListener((msg, sender) => {
   const handler = msg && handlers[msg.type];
   if (!handler) return undefined;
+  if (!isExtensionPage(sender) && !CONTENT_SCRIPT_MESSAGES.has(msg.type)) {
+    console.warn('[Link Shield] rejected privileged message from content script', msg.type);
+    return Promise.resolve({ ok: false, error: 'Not allowed from this context' });
+  }
   return handler(msg, sender).catch((err) => {
     console.warn('[Link Shield] handler failed', msg.type, err);
     return { ok: false, error: err.message };

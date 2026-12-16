@@ -8,6 +8,7 @@
  * or remote feed can be cleared without touching hand-added entries.
  */
 import { parseUrl, normalizeUrl, splitHostname } from './url.js';
+import { KNOWN_BRAND_DOMAINS } from './constants.js';
 
 export const CATEGORIES = ['phishing', 'malware', 'scam', 'spam', 'suspicious', 'other'];
 
@@ -195,4 +196,35 @@ export function blockableDomains(entries) {
   return [...new Set((entries || []).filter((e) => e.type === 'domain').map((e) => e.value))];
 }
 
-export { splitHostname };
+/**
+ * Pick the right indicator when the user reports a page as phishing.
+ *
+ * Reporting by domain is right for attacker-registered domains, but phishing
+ * is often hosted on shared platforms (sites.google.com, forms.office.com,
+ * a Dropbox share). Blocking those by domain would block the whole platform,
+ * so pages on known brand domains or shared-hosting suffixes are reported as
+ * an exact URL instead.
+ * @returns {{type:'url'|'domain', value:string}|null}
+ */
+export function suggestThreatIndicator(pageUrl, { hostingSuffixes = [] } = {}) {
+  const u = parseUrl(pageUrl);
+  if (!u || !/^https?:$/.test(u.protocol)) return null;
+  const host = u.hostname.toLowerCase();
+  const { registrable, tld } = splitHostname(host);
+  const brandOwned = [...KNOWN_BRAND_DOMAINS].some((d) => registrable === d || registrable.endsWith('.' + d) || host === d || host.endsWith('.' + d));
+  const shared = hostingSuffixes.includes(tld);
+  if (brandOwned || shared) return { type: 'url', value: normalizeUrl(u.href) };
+  return { type: 'domain', value: host };
+}
+
+/**
+ * Entries a remote feed may not contain: domain entries that would block a
+ * well-known brand wholesale (google.com, microsoft.com, …). A poisoned or
+ * buggy feed should not be able to take out the user's mail or bank. The user
+ * can still add such an entry manually.
+ */
+export function isProtectedDomainEntry(entry) {
+  if (!entry || entry.type !== 'domain') return false;
+  const { registrable } = splitHostname(entry.value);
+  return KNOWN_BRAND_DOMAINS.has(registrable) || KNOWN_BRAND_DOMAINS.has(entry.value);
+}

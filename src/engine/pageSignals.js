@@ -9,14 +9,15 @@
  * @property {string}   url                 page URL
  * @property {string}   [title]
  * @property {Object.<string,string>} [meta] name/property -> content
- * @property {string[]} [logoAlts]          alt / aria-label of prominent images & logos
+ * @property {string[]} [logoAlts]          alt / aria-label of logo-like elements (header, nav, *logo*)
+ * @property {string[]} [leadImageAlts]     alt text of the first images on the page
  * @property {string[]} [headings]          h1/h2 text
  * @property {Array<{action:string, hasPassword:boolean}>} [forms]
  * @property {boolean}  [contextMenuBlocked]
  * @property {boolean}  [keydownBlocked]
  */
-import { WEIGHTS, BRANDS } from './constants.js';
-import { parseUrl, splitHostname, isLocalHost } from './url.js';
+import { WEIGHTS } from './constants.js';
+import { parseUrl, splitHostname, isPrivateNetworkHost } from './url.js';
 import { brandsMentionedInText, brandOwning } from './heuristics.js';
 
 function registrableOf(url) {
@@ -44,7 +45,9 @@ export function checkCrossOriginPasswordForm(snap, pageUrl) {
 
 /** Password field on a page (or form action) served over plain HTTP. */
 export function checkInsecurePasswordForm(snap, pageUrl) {
-  if (isLocalHost(pageUrl.hostname)) return null;
+  // Router admin pages and intranet tools on the user's own network are
+  // routinely plain HTTP; flagging them would train users to ignore warnings.
+  if (isPrivateNetworkHost(pageUrl.hostname)) return null;
   for (const form of snap.forms || []) {
     if (!form.hasPassword) continue;
     const action = parseUrl(form.action, pageUrl.href);
@@ -72,24 +75,25 @@ export function checkInspectionBlocking(snap) {
 }
 
 /**
- * Brand impersonation: the page *presents* itself as a brand (site name,
- * app name, logo alt text, main heading, title) while living on a domain
- * that brand does not own.
+ * Brand impersonation: the page *presents* itself as a brand while living on
+ * a domain that brand does not own.
  *
- * Title-only mentions are weak (news articles), so they only score when the
- * page also collects a password.
+ * Identity evidence is split by strength:
+ *  - strong: site-name / app-name meta tags and logo-like elements. A page
+ *    only puts a brand there when it claims to *be* that brand.
+ *  - weak: the title, main headings and the first images. News articles and
+ *    reviews mention brands here all the time, so weak evidence only counts
+ *    when the page also collects a password.
  */
 export function checkBrandImpersonation(snap, pageUrl) {
   const pageReg = registrableOf(pageUrl);
   if (brandOwning(pageReg)) return null;
   const meta = snap.meta || {};
-  const identity = [
-    meta['og:site_name'], meta['application-name'], meta['apple-mobile-web-app-title'],
-    ...(snap.logoAlts || []), ...(snap.headings || []).slice(0, 3),
-  ].filter(Boolean).join(' \n ');
   const hasPassword = (snap.forms || []).some((f) => f.hasPassword);
 
-  const strong = brandsMentionedInText(identity)[0];
+  const strongText = [meta['og:site_name'], meta['application-name'], meta['apple-mobile-web-app-title'], ...(snap.logoAlts || [])]
+    .filter(Boolean).join(' \n ');
+  const strong = brandsMentionedInText(strongText)[0];
   if (strong) {
     return {
       id: 'brand-impersonation',
@@ -97,12 +101,14 @@ export function checkBrandImpersonation(snap, pageUrl) {
       detail: `Page is branded as ${strong.token} but ${pageUrl.hostname} is not a ${strong.token} domain`,
     };
   }
-  const titleBrand = brandsMentionedInText(snap.title || '')[0];
-  if (titleBrand && hasPassword) {
+  if (!hasPassword) return null;
+  const weakText = [snap.title, ...(snap.headings || []).slice(0, 3), ...(snap.leadImageAlts || [])].filter(Boolean).join(' \n ');
+  const weak = brandsMentionedInText(weakText)[0];
+  if (weak) {
     return {
       id: 'brand-impersonation',
       weight: WEIGHTS.BRAND_IMPERSONATION,
-      detail: `Title mentions ${titleBrand.token} and the page collects a password, but ${pageUrl.hostname} is unrelated`,
+      detail: `Page mentions ${weak.token} and collects a password, but ${pageUrl.hostname} is unrelated`,
     };
   }
   return null;
@@ -121,4 +127,3 @@ export function runPageHeuristics(snap) {
   return reasons;
 }
 
-export { BRANDS };

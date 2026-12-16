@@ -3,6 +3,15 @@
  * tooltip, the page-level banner, the click-through interstitial and the
  * "check this link" result panel. The shadow root isolates our styles from
  * the host page in both directions.
+ *
+ * Threat model: the page we are warning about is hostile and can run
+ * arbitrary script. It must not be able to dismiss our warnings or click
+ * "Proceed anyway" for the user. Hence:
+ *  - the shadow root is *closed*, so page script cannot reach our buttons;
+ *  - every action handler requires `event.isTrusted` (a real user gesture);
+ *  - if the page removes our host element, it is re-attached.
+ * The page can still cover or restyle its own document, so the in-page UI is
+ * best-effort; the toolbar badge and popup are the tamper-proof channels.
  */
 import { SOURCE_LABELS } from '../shared/messages.js';
 
@@ -68,22 +77,49 @@ const STYLES = `
 .ls-dialog li small { color: #64748b; display: block; }
 .ls-dialog footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 18px; }
 .ls-score { font-size: 28px; font-weight: 800; margin-left: auto; }
+@media (prefers-color-scheme: dark) {
+  .ls-font { color: #e2e8f0; }
+  .ls-banner { background: #3b2a12; }
+  .ls-banner[data-level="high"], .ls-banner[data-level="critical"] { background: #3a1616; }
+  .ls-banner p, .ls-banner ul { color: #cbd5e1; }
+  .ls-banner li small, .ls-dialog li small { color: #94a3b8; }
+  .ls-btn { background: #1e293b; color: #e2e8f0; border-color: #475569; }
+  .ls-btn:hover { background: #273449; }
+  .ls-dialog { background: #1e293b; }
+  .ls-dialog .ls-url { background: #0f172a; }
+}
 `;
 
 let host = null;
 let shadow = null;
+let guard = null;
 
 function ensureRoot() {
-  if (shadow) return shadow;
+  if (shadow) {
+    if (!host.isConnected) (document.documentElement || document.body).append(host);
+    return shadow;
+  }
   host = document.createElement('div');
   host.id = 'link-shield-host';
   host.style.cssText = 'all:initial;position:fixed;top:0;left:0;width:0;height:0;z-index:2147483647;';
-  shadow = host.attachShadow({ mode: 'open' });
+  // The e2e build uses an open root so Playwright can assert on the UI;
+  // scripts/verify-build.mjs checks the release bundles keep it closed.
+  shadow = host.attachShadow({ mode: typeof __E2E__ !== 'undefined' && __E2E__ ? 'open' : 'closed' });
   const style = document.createElement('style');
   style.textContent = STYLES;
   shadow.append(style);
   (document.documentElement || document.body).append(host);
+  // Re-attach if the page removes our host while a warning is on screen.
+  guard = new MutationObserver(() => {
+    if (!host.isConnected && (banner || overlay)) (document.documentElement || document.body).append(host);
+  });
+  guard.observe(document.documentElement, { childList: true, subtree: true });
   return shadow;
+}
+
+/** Wrap a click handler so only genuine user gestures trigger it. */
+function trusted(fn) {
+  return (e) => { if (e && e.isTrusted === false) return; fn(e); };
 }
 
 function shieldSvg(size = 28) {
@@ -126,7 +162,8 @@ export function addBadge(anchor, verdict) {
   removeBadge(anchor);
   const badge = h('span', {
     class: 'ls-badge', 'data-level': verdict.level, 'data-source': verdict.source, role: 'img',
-    'aria-label': `Link Shield: ${LEVEL_TEXT[verdict.level] || verdict.level}`, text: LEVEL_ICON[verdict.level] || '!',
+    'aria-label': `Link Shield: ${LEVEL_TEXT[verdict.level] || verdict.level}, score ${verdict.score}. ${verdict.reasons[0]?.label || ''}`,
+    title: `Link Shield: ${LEVEL_TEXT[verdict.level] || verdict.level} (${verdict.score}/100)`, text: LEVEL_ICON[verdict.level] || '!',
   });
   badge.addEventListener('mouseenter', () => showTooltip(badge, verdict));
   badge.addEventListener('mouseleave', hideTooltip);
@@ -186,9 +223,9 @@ export function showBanner(verdict, { onDismiss, onReport }) {
       details,
     ]),
     h('div', { class: 'ls-actions' }, [
-      h('button', { class: 'ls-btn', text: 'Why?', onclick: () => { details.hidden = !details.hidden; pushPageDown(); } }),
-      h('button', { class: 'ls-btn danger', text: 'Report as phishing', onclick: () => onReport?.() }),
-      h('button', { class: 'ls-btn', text: 'Dismiss', 'aria-label': 'Dismiss warning', onclick: () => { hideBanner(); onDismiss?.(); } }),
+      h('button', { class: 'ls-btn', text: 'Why?', 'aria-expanded': 'false', onclick: trusted((e) => { details.hidden = !details.hidden; e.currentTarget.setAttribute('aria-expanded', String(!details.hidden)); pushPageDown(); }) }),
+      h('button', { class: 'ls-btn danger', text: 'Report as phishing', onclick: trusted((e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'Reported'; onReport?.(); }) }),
+      h('button', { class: 'ls-btn', text: 'Dismiss', 'aria-label': 'Dismiss warning', onclick: trusted(() => { hideBanner(); onDismiss?.(); }) }),
     ]),
   ]);
   root.append(banner);
@@ -216,7 +253,6 @@ function pushPageDown() {
 
 let overlay = null;
 export function showInterstitial(verdict, { onProceed, onBack }) {
-  const root = ensureRoot();
   closeOverlay();
   const dialog = h('div', { class: 'ls-dialog ls-font', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'ls-int-title' }, [
     h('header', { 'data-level': verdict.level }, [
@@ -234,20 +270,35 @@ export function showInterstitial(verdict, { onProceed, onBack }) {
       reasonList(verdict),
     ]),
     h('footer', {}, [
-      h('button', { class: 'ls-btn', text: 'Proceed anyway', onclick: () => { closeOverlay(); onProceed?.(); } }),
+      h('button', { class: 'ls-btn', text: 'Proceed anyway', onclick: trusted(() => { closeOverlay(); onProceed?.(); }) }),
       h('button', { class: 'ls-btn primary', text: 'Go back (recommended)', autofocus: true, onclick: () => { closeOverlay(); onBack?.(); } }),
     ]),
   ]);
+  openOverlay(dialog, onBack);
+}
+
+let overlayKeyHandler = null;
+
+/** Show a modal dialog: backdrop click and Escape go back; Tab stays inside the dialog. */
+function openOverlay(dialog, onBack) {
+  const root = ensureRoot();
   overlay = h('div', { class: 'ls-overlay', onclick: (e) => { if (e.target === overlay) { closeOverlay(); onBack?.(); } } }, [dialog]);
   root.append(overlay);
-  dialog.querySelector('.primary').focus();
-  const esc = (e) => { if (e.key === 'Escape') { closeOverlay(); onBack?.(); document.removeEventListener('keydown', esc, true); } };
-  document.addEventListener('keydown', esc, true);
+  (dialog.querySelector('.primary') || dialog.querySelector('button'))?.focus();
+  overlayKeyHandler = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); closeOverlay(); onBack?.(); return; }
+    if (e.key === 'Tab') {
+      const buttons = [...dialog.querySelectorAll('button')];
+      const idx = buttons.indexOf(shadow.activeElement);
+      e.preventDefault();
+      buttons[(idx + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+    }
+  };
+  document.addEventListener('keydown', overlayKeyHandler, true);
 }
 
 /** Result panel for the context-menu "Check this link" action. */
 export function showLinkResult(verdict) {
-  const root = ensureRoot();
   closeOverlay();
   const safe = verdict.level === 'safe';
   const dialog = h('div', { class: 'ls-dialog ls-font', role: 'dialog' }, [
@@ -266,10 +317,10 @@ export function showLinkResult(verdict) {
     ]),
     h('footer', {}, [h('button', { class: 'ls-btn primary', text: 'Close', onclick: closeOverlay })]),
   ]);
-  overlay = h('div', { class: 'ls-overlay', onclick: (e) => { if (e.target === overlay) closeOverlay(); } }, [dialog]);
-  root.append(overlay);
+  openOverlay(dialog, null);
 }
 
 export function closeOverlay() {
   if (overlay) { overlay.remove(); overlay = null; }
+  if (overlayKeyHandler) { document.removeEventListener('keydown', overlayKeyHandler, true); overlayKeyHandler = null; }
 }
