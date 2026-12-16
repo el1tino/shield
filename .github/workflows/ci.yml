@@ -5,6 +5,15 @@ on:
     branches: ['**']
   pull_request:
 
+# Least privilege: the workflow only needs to read the repository.
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the run it supersedes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Lint, build, unit & e2e tests
@@ -12,6 +21,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -27,14 +38,17 @@ jobs:
       - name: Build (Chrome + Firefox)
         run: npm run build
 
+      - name: Verify release bundles
+        run: npm run verify
+
       - name: web-ext lint (Firefox / AMO compliance)
         run: npm run lint:webext
 
-      - name: Unit tests (Jest)
-        run: npm test -- --ci
+      - name: Unit tests with coverage (Jest)
+        run: npm run test:coverage -- --ci
 
-      - name: Build e2e variant
-        run: npm run build:e2e
+      - name: Dependency audit (production + dev, high severity)
+        run: npm audit --audit-level=high
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
@@ -42,12 +56,14 @@ jobs:
       - name: E2E tests (Playwright)
         run: npm run test:e2e
 
-      - name: Upload build artifacts
-        if: success()
+      - name: Package extensions
+        run: npm run package
+
+      - name: Upload packaged extensions
         uses: actions/upload-artifact@v4
         with:
-          name: link-shield-dist
-          path: dist/
+          name: link-shield-packages
+          path: web-ext-artifacts/*.zip
           retention-days: 14
 
       - name: Upload Playwright report

@@ -11,27 +11,32 @@ import {
 } from './constants.js';
 import {
   splitHostname, isIpLiteral, isLocalHost, isIdnHostname, toUnicodeHostname,
-  extractHostnameFromText, hostMatchesDomain,
+  extractHostnameFromText, hostMatchesDomain, HOSTING_SUFFIXES,
 } from './url.js';
 
 /* ------------------------------------------------------------------ utils */
 
-/** Levenshtein edit distance, small inputs only (domain labels). */
+/**
+ * Damerau-Levenshtein distance (optimal string alignment): insertions,
+ * deletions, substitutions and adjacent transpositions each cost 1, so the
+ * classic swapped-letter typo "micorsoft" is one edit from "microsoft".
+ * Small inputs only (domain labels).
+ */
 export function editDistance(a, b) {
   if (a === b) return 0;
   const m = a.length, n = b.length;
   if (!m) return n;
   if (!n) return m;
-  let prev = Array.from({ length: n + 1 }, (_, i) => i);
+  const d = Array.from({ length: m + 1 }, (_, i) => [i, ...new Array(n).fill(0)]);
+  for (let j = 0; j <= n; j++) d[0][j] = j;
   for (let i = 1; i <= m; i++) {
-    const cur = [i];
     for (let j = 1; j <= n; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
     }
-    prev = cur;
   }
-  return prev[n];
+  return d[m][n];
 }
 
 /**
@@ -47,16 +52,59 @@ export function normalizeHomoglyphs(label) {
   return out;
 }
 
+/**
+ * Brand tokens with their homoglyph-normalised form and a precompiled
+ * whole-word regex. Built once at module load: the content script can score
+ * thousands of links per page, and compiling ~55 regexes per link was the
+ * single most expensive step on link-heavy pages.
+ */
+const BRAND_INDEX = BRANDS.map((brand) => ({
+  brand,
+  token: brand.token,
+  norm: normalizeHomoglyphs(brand.token),
+  wordRe: new RegExp(`(^|[^a-z0-9])${brand.token}([^a-z0-9]|$)`, 'i'),
+}));
+
 /** Whole-word brand lookup in free text ("Sign in to PayPal"). */
 export function brandsMentionedInText(text) {
   if (!text) return [];
   const lower = String(text).toLowerCase();
-  const found = [];
-  for (const brand of BRANDS) {
-    const re = new RegExp(`(^|[^a-z0-9])${brand.token}([^a-z0-9]|$)`, 'i');
-    if (re.test(lower)) found.push(brand);
+  return BRAND_INDEX.filter((b) => b.wordRe.test(lower)).map((b) => b.brand);
+}
+
+/** Visually confusable single-letter substitutions (digits are handled by normalisation). */
+const CONFUSABLE_PAIRS = new Set(['il', 'li', 'ij', 'ji', 'lj', 'jl', 'uv', 'vu', 'gq', 'qg', 'mn', 'nm', 'ce', 'ec']);
+
+/**
+ * Is `candidate` one *typo-shaped* edit away from `token`? Used for short
+ * brand names, where unrestricted Levenshtein distance 1 matches ordinary
+ * words (phase→chase, stream→steam, email→gmail, posts→posti). Allowed:
+ *   - doubled letter        gooogle, paypall
+ *   - dropped letter        gogle, paypl   (not the first letter, result >= 5 chars)
+ *   - adjacent transposition googel, micrsoft
+ *   - confusable substitution  goqgle, paypai
+ */
+export function isTypoVariant(candidate, token) {
+  const a = candidate, b = token;
+  if (a === b) return false;
+  if (a.length === b.length + 1) {
+    for (let i = 0; i < a.length; i++) {
+      const doubled = a[i] === a[i - 1] || a[i] === a[i + 1];
+      if (doubled && a.slice(0, i) + a.slice(i + 1) === b) return true;
+    }
+    return false;
   }
-  return found;
+  if (a.length === b.length - 1) {
+    if (a.length < 5) return false;
+    for (let i = 1; i < b.length; i++) if (b.slice(0, i) + b.slice(i + 1) === a) return true;
+    return false;
+  }
+  if (a.length !== b.length) return false;
+  const diff = [];
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diff.push(i);
+  if (diff.length === 1) return CONFUSABLE_PAIRS.has(a[diff[0]] + b[diff[0]]);
+  if (diff.length === 2 && diff[1] === diff[0] + 1) return a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]];
+  return false;
 }
 
 export function isBrandDomain(registrable, brand) {
@@ -110,35 +158,51 @@ export function checkTyposquat(ctx) {
   if (!label) return null;
   const norm = normalizeHomoglyphs(label);
   const normNoDash = norm.replace(/-/g, '');
+  const hyphenParts = norm.split('-');
+  const onHostingPlatform = HOSTING_SUFFIXES.has(parts.tld);
+  const hit = (detail) => ({ id: 'typosquat', weight: WEIGHTS.TYPOSQUAT, detail });
 
-  for (const brand of BRANDS) {
-    const t = brand.token;
-    // 1. Same name after homoglyph normalisation (paypa1.com, pаypal.com, paypal.xyz)
-    if (normNoDash === t) {
-      const why = label === t ? `"${parts.registrable}" uses the ${t} name on a TLD ${t} does not own`
-        : `"${label}" normalises to "${t}"`;
-      return { id: 'typosquat', weight: WEIGHTS.TYPOSQUAT, detail: why };
-    }
-    // 2. One (or two for long names) character edits away (microsfot.com, gooogle.com)
-    if (t.length >= 5) {
-      const maxDist = t.length >= 10 ? 2 : 1;
-      const d = editDistance(normNoDash, t);
-      if (d > 0 && d <= maxDist) {
-        return { id: 'typosquat', weight: WEIGHTS.TYPOSQUAT, detail: `"${label}" is ${d} edit${d > 1 ? 's' : ''} away from "${t}"` };
+  for (const { token: t, norm: tn, brand } of BRAND_INDEX) {
+    // 1. Same name after homoglyph normalisation (paypa1.com, pаypal.com).
+    if (normNoDash === tn) {
+      if (label !== t) return hit(`"${label}" normalises to "${t}"`);
+      // The exact brand name on a TLD the brand does not own is usually the
+      // brand's own regional site (paypal.de) or an unrelated, older owner
+      // (telegram.com is a newspaper). It only counts on a high-abuse TLD or
+      // next to credential keywords (paypal.xyz, paypal.cc/login). Brand
+      // accounts on hosting platforms (microsoft.github.io) are skipped.
+      if (onHostingPlatform) continue;
+      if (ctx.rules.suspiciousTlds.has(parts.tld.split('.').pop()) || ctx.keywords.length) {
+        return hit(`"${parts.registrable}" uses the ${t} name on a TLD ${t} does not own`);
       }
+      continue;
     }
-    // 3. Brand embedded in the registrable label with extra words (paypal-secure.com, loginmicrosoft.com)
-    const hyphenParts = norm.split('-');
-    const embedded = hyphenParts.includes(t) || (t.length >= 6 && normNoDash.includes(t));
-    if (embedded) {
-      return { id: 'typosquat', weight: WEIGHTS.TYPOSQUAT, detail: `"${parts.registrable}" embeds the ${t} brand name but is not a ${t} domain` };
+    // 2. Brand as a whole hyphen-separated word (paypal-secure.com, outlook-login.net).
+    if (hyphenParts.includes(tn) && hyphenParts.length > 1) {
+      return hit(`"${parts.registrable}" embeds the ${t} brand name but is not a ${t} domain`);
     }
-    // 4. Brand as a prefix/suffix of a label (appleid-verify.top). Short brand
-    //    names are common words ("apple"), so this only fires alongside
-    //    credential keywords to keep applesauce.com out of the results.
-    const affixed = t.length >= 5 && hyphenParts.some((p) => p.length > t.length && (p.startsWith(t) || p.endsWith(t)));
-    if (affixed && ctx.keywords.length) {
-      return { id: 'typosquat', weight: WEIGHTS.TYPOSQUAT, detail: `"${parts.registrable}" combines the ${t} brand name with "${ctx.keywords[0]}"` };
+    const affixed = hyphenParts.some((p) => p.length > tn.length && (p.startsWith(tn) || p.endsWith(tn)));
+    if (brand.generic) {
+      // Common-word brands: only with credential keywords (appleid-verify.top).
+      if (affixed && ctx.keywords.length) return hit(`"${parts.registrable}" combines the ${t} brand name with "${ctx.keywords[0]}"`);
+      continue;
+    }
+    if (tn.length < 5) continue;
+    // 3. Typo of the brand: only typo-shaped edits (doubled, dropped or
+    //    swapped letters, confusable substitutions; see isTypoVariant). Long
+    //    multi-word brands (bankofamerica, wellsfargo) also tolerate any two
+    //    edits. Plain edit distance 1 matched ordinary words: finance/binance,
+    //    discard/discord, revolt/revolut.
+    if (isTypoVariant(normNoDash, tn)) return hit(`"${label}" is a one-letter variation of "${t}"`);
+    if (tn.length >= 10) {
+      const d = editDistance(normNoDash, tn);
+      if (d > 0 && d <= 2) return hit(`"${label}" is ${d} edit${d > 1 ? 's' : ''} away from "${t}"`);
+    }
+    // 4. Brand glued to other words (loginmicrosoft.com, paypalsecure.net).
+    //    Requires credential keywords: English words contain brand names too
+    //    (revolution ⊃ revolut, discordant ⊃ discord, amazonite ⊃ amazon).
+    if ((tn.length >= 6 && normNoDash.includes(tn) || affixed) && ctx.keywords.length) {
+      return hit(`"${parts.registrable}" combines the ${t} brand name with "${ctx.keywords[0]}"`);
     }
   }
   return null;
@@ -150,7 +214,8 @@ export function checkHomograph(ctx) {
   const unicode = ctx.unicodeHostname;
   const { registrableLabel } = splitHostname(unicode);
   const norm = normalizeHomoglyphs(registrableLabel).replace(/-/g, '');
-  const brand = BRANDS.find((b) => b.token === norm || (b.token.length >= 5 && editDistance(norm, b.token) <= 1));
+  const entry = BRAND_INDEX.find((b) => b.norm === norm || (b.norm.length >= 5 && !b.brand.generic && isTypoVariant(norm, b.norm)));
+  const brand = entry?.brand;
   if (brand && !ctx.brandOwner) {
     return {
       id: 'homograph-brand',
@@ -223,10 +288,20 @@ export function checkTextHrefMismatch(ctx) {
 /** Brand name appears in subdomains / path, but the registrable domain is not the brand's. */
 export function checkBrandInUrl(ctx) {
   if (ctx.brandOwner) return null;
-  const subWords = ctx.parts.subdomains.flatMap((s) => s.split('-'));
-  const subMention = BRANDS.find((b) => subWords.includes(b.token) || (b.token.length >= 6 && ctx.parts.subdomains.join('.').includes(b.token)));
+  // A brand in a subdomain only counts when it is dressed up to look like the
+  // real site: followed by a TLD label (paypal.com.evil.net), hyphenated with
+  // other words (microsoft-login.evil.net), or next to credential keywords.
+  // A bare topical subdomain (apple.stackexchange.com) is not evidence.
+  const subs = ctx.parts.subdomains;
+  const subWords = subs.flatMap((s) => s.split('-'));
+  const looksLikeTld = (l) => /^(com|net|org|co|io|gov|edu)$/.test(l || '') || (l || '').length === 2;
+  const subMention = BRANDS.find((b) => subWords.includes(b.token) || (b.token.length >= 6 && subs.join('.').includes(b.token)));
   if (subMention) {
-    return { id: 'brand-url-mismatch', weight: WEIGHTS.BRAND_IN_URL_MISMATCH, detail: `"${subMention.token}" appears in the subdomain of ${ctx.parts.registrable}` };
+    const i = subs.findIndex((s) => s.split('-').includes(subMention.token) || s.includes(subMention.token));
+    const dressed = i < 0 || looksLikeTld(subs[i + 1]) || subs[i].includes('-') || subs[i] !== subMention.token || ctx.keywords.length > 0;
+    if (dressed) {
+      return { id: 'brand-url-mismatch', weight: WEIGHTS.BRAND_IN_URL_MISMATCH, detail: `"${subMention.token}" appears in the subdomain of ${ctx.parts.registrable}` };
+    }
   }
   // Path mentions only count when paired with credential keywords ("/paypal/login")
   const pathWords = ctx.path.split(/[^a-z0-9]+/).filter(Boolean);

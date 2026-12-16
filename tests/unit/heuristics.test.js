@@ -17,7 +17,8 @@ describe('helpers', () => {
   test('editDistance', () => {
     expect(editDistance('paypal', 'paypal')).toBe(0);
     expect(editDistance('paypal', 'paypa1')).toBe(1);
-    expect(editDistance('microsoft', 'microsfot')).toBe(2);
+    expect(editDistance('microsoft', 'microsfot')).toBe(1); // adjacent transposition
+    expect(editDistance('microsoft', 'micrsft')).toBe(2);
     expect(editDistance('', 'abc')).toBe(3);
   });
   test('normalizeHomoglyphs', () => {

@@ -4,7 +4,8 @@ import { MSG, SOURCE_LABELS } from '../shared/messages.js';
 import { $, $$, el, send, fmtTime, truncate, levelColorClass } from '../shared/util.js';
 import { getHistory, getDaily, getWhitelist, dayKey } from '../shared/storage.js';
 import { REASON_LABELS } from '../engine/constants.js';
-import { splitHostname } from '../engine/url.js';
+import { splitHostname, HOSTING_SUFFIXES } from '../engine/url.js';
+import { suggestThreatIndicator } from '../engine/threatlist.js';
 import { lineChart, barChart, stackedBar } from './charts.js';
 
 const PAGE_SIZE = 50;
@@ -109,9 +110,11 @@ async function whitelistDomain(domain) {
 }
 
 async function addToThreatList(h) {
-  const value = h.type === 'page' ? h.domain : h.url;
-  const res = await send(MSG.THREAT_LIST_ADD, { entries: [{ value, category: 'phishing', note: `Added from dashboard (${h.level}, score ${h.score})` }] });
-  toast(res.added ? `Added ${value} to the threat list` : 'Already on the threat list');
+  // Pages: domain for attacker domains, exact URL on shared platforms (see suggestThreatIndicator).
+  const indicator = h.type === 'page' ? suggestThreatIndicator(h.url, { hostingSuffixes: [...HOSTING_SUFFIXES] }) : { value: h.url };
+  if (!indicator) return;
+  const res = await send(MSG.THREAT_LIST_ADD, { entries: [{ ...indicator, category: 'phishing', note: `Added from dashboard (${h.level}, score ${h.score})` }] });
+  toast(res.added ? `Added ${indicator.value} to the threat list` : 'Already on the threat list');
 }
 
 async function recheck(h) {

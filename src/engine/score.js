@@ -12,7 +12,7 @@
 import {
   DEFAULT_SUSPICIOUS_TLDS, DEFAULT_SHORTENERS, SENSITIVITY_PRESETS, REASON_LABELS, WEIGHTS,
 } from './constants.js';
-import { parseUrl, isAnalysableScheme, hostMatchesDomain, toUnicodeHostname, splitHostname } from './url.js';
+import { parseUrl, isAnalysableScheme, hostMatchesDomain, toUnicodeHostname, splitHostname, isPrivateNetworkHost } from './url.js';
 import { buildLinkContext, runLinkHeuristics } from './heuristics.js';
 import { runPageHeuristics } from './pageSignals.js';
 import { matchThreatList, buildIndex } from './threatlist.js';
@@ -135,7 +135,11 @@ export function scorePage(snapshot, rules) {
   const reasons = runPageHeuristics(snapshot);
   // The page's own URL through the link heuristics (typosquat host, IP literal, …)
   const selfCtx = buildLinkContext(url, '', rules);
-  const selfReasons = runLinkHeuristics(selfCtx).filter((r) => r.id !== 'shortener');
+  // Shorteners never serve pages themselves; IP-literal / plain-HTTP signals
+  // are meaningless for hosts on the user's own network (router, NAS, intranet).
+  const privateNet = isPrivateNetworkHost(hostname);
+  const selfReasons = runLinkHeuristics(selfCtx)
+    .filter((r) => r.id !== 'shortener' && !(privateNet && ['ip-literal', 'insecure-scheme', 'non-standard-port'].includes(r.id)));
   const hasPassword = (snapshot.forms || []).some((f) => f.hasPassword);
   if (selfReasons.length) {
     reasons.push(...selfReasons);

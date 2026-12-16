@@ -17,16 +17,22 @@
  *
  * Keep tokens >= 4 chars where possible: shorter tokens (ups, hsbc) are only
  * matched as whole labels to avoid false positives on unrelated words.
+ *
+ * `generic: true` marks brand names that are also ordinary words (apple,
+ * chase, outlook, steam…). For those the engine skips fuzzy matching (edit
+ * distance, substring) and only reacts to exact or homoglyph-equal labels, or
+ * to the brand combined with credential keywords — otherwise phase.com,
+ * outlookindia.com or steamboat.com would all look like typosquats.
  */
 export const BRANDS = [
   { token: 'paypal', domains: ['paypal.com', 'paypal.me'] },
-  { token: 'microsoft', domains: ['microsoft.com', 'live.com', 'outlook.com', 'office.com', 'microsoftonline.com', 'office365.com', 'msn.com', 'windows.com', 'xbox.com', 'azure.com', 'sharepoint.com', 'onedrive.com', 'bing.com', 'skype.com'] },
+  { token: 'microsoft', domains: ['microsoft.com', 'asp.net', 'dot.net', 'visualstudio.com', 'live.com', 'outlook.com', 'office.com', 'microsoftonline.com', 'office365.com', 'msn.com', 'windows.com', 'xbox.com', 'azure.com', 'sharepoint.com', 'onedrive.com', 'bing.com', 'skype.com'] },
   { token: 'office365', domains: ['office.com', 'microsoft.com', 'office365.com'] },
-  { token: 'outlook', domains: ['outlook.com', 'live.com', 'microsoft.com', 'office.com'] },
+  { token: 'outlook', generic: true, domains: ['outlook.com', 'live.com', 'microsoft.com', 'office.com'] },
   { token: 'google', domains: ['google.com', 'gmail.com', 'youtube.com', 'goo.gl', 'googleapis.com', 'gstatic.com', 'withgoogle.com', 'google.co.uk', 'google.de', 'google.fi', 'googleusercontent.com', 'g.co', 'goog'] },
   { token: 'gmail', domains: ['google.com', 'gmail.com'] },
   { token: 'youtube', domains: ['youtube.com', 'youtu.be', 'google.com'] },
-  { token: 'apple', domains: ['apple.com', 'icloud.com', 'itunes.com', 'me.com'] },
+  { token: 'apple', generic: true, domains: ['apple.com', 'icloud.com', 'itunes.com', 'me.com'] },
   { token: 'icloud', domains: ['icloud.com', 'apple.com'] },
   { token: 'amazon', domains: ['amazon.com', 'amazon.co.uk', 'amazon.de', 'amazon.fr', 'amazon.ca', 'amazon.co.jp', 'amazon.es', 'amazon.it', 'amazon.nl', 'amazon.se', 'aws.amazon.com', 'amazonaws.com', 'primevideo.com', 'a.co', 'amzn.to', 'amzn.com'] },
   { token: 'facebook', domains: ['facebook.com', 'fb.com', 'fb.me', 'meta.com', 'messenger.com', 'fbcdn.net'] },
@@ -37,20 +43,20 @@ export const BRANDS = [
   { token: 'twitter', domains: ['twitter.com', 'x.com', 't.co'] },
   { token: 'dropbox', domains: ['dropbox.com', 'dropboxusercontent.com'] },
   { token: 'github', domains: ['github.com', 'github.io', 'githubusercontent.com'] },
-  { token: 'adobe', domains: ['adobe.com', 'acrobat.com'] },
+  { token: 'adobe', generic: true, domains: ['adobe.com', 'acrobat.com'] },
   { token: 'docusign', domains: ['docusign.com', 'docusign.net'] },
   { token: 'okta', domains: ['okta.com', 'oktacdn.com'] },
-  { token: 'zoom', domains: ['zoom.us', 'zoom.com'] },
+  { token: 'zoom', generic: true, domains: ['zoom.us', 'zoom.com'] },
   { token: 'spotify', domains: ['spotify.com'] },
   { token: 'ebay', domains: ['ebay.com', 'ebay.co.uk', 'ebay.de'] },
   { token: 'walmart', domains: ['walmart.com'] },
   { token: 'coinbase', domains: ['coinbase.com'] },
   { token: 'binance', domains: ['binance.com'] },
   { token: 'metamask', domains: ['metamask.io'] },
-  { token: 'steam', domains: ['steampowered.com', 'steamcommunity.com', 'steamgames.com'] },
+  { token: 'steam', generic: true, domains: ['steampowered.com', 'steamcommunity.com', 'steamgames.com'] },
   { token: 'discord', domains: ['discord.com', 'discord.gg', 'discordapp.com'] },
   { token: 'telegram', domains: ['telegram.org', 't.me', 'telegram.me'] },
-  { token: 'chase', domains: ['chase.com', 'jpmorgan.com', 'jpmorganchase.com'] },
+  { token: 'chase', generic: true, domains: ['chase.com', 'jpmorgan.com', 'jpmorganchase.com'] },
   { token: 'wellsfargo', domains: ['wellsfargo.com'] },
   { token: 'bankofamerica', domains: ['bankofamerica.com', 'bofa.com'] },
   { token: 'citibank', domains: ['citi.com', 'citibank.com', 'citigroup.com'] },
@@ -64,12 +70,12 @@ export const BRANDS = [
   { token: 'dhl', domains: ['dhl.com', 'dhl.de', 'dhlparcel.nl', 'dhl.co.uk'] },
   { token: 'usps', domains: ['usps.com'] },
   { token: 'ups', domains: ['ups.com'] },
-  { token: 'posti', domains: ['posti.fi', 'posti.com'] },
+  { token: 'posti', generic: true, domains: ['posti.fi', 'posti.com'] },
   { token: 'postnord', domains: ['postnord.com', 'postnord.se', 'postnord.fi', 'postnord.dk', 'postnord.no'] },
   { token: 'irs', domains: ['irs.gov'] },
   { token: 'verohallinto', domains: ['vero.fi'] },
   { token: 'omakanta', domains: ['kanta.fi'] },
-  { token: 'kela', domains: ['kela.fi'] },
+  { token: 'kela', generic: true, domains: ['kela.fi'] },
 ];
 
 /**

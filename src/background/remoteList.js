@@ -4,11 +4,12 @@
  * single URL the user typed into the Threat List page.
  */
 import browser from 'webextension-polyfill';
-import { getSettings, getThreatEntries, setThreatEntries, getThreatSources, setThreatSources } from '../shared/storage.js';
-import { parseImport, dedupe } from '../engine/threatlist.js';
+import { getSettings, updateThreatEntries, getThreatSources, setThreatSources } from '../shared/storage.js';
+import { parseImport, dedupe, isProtectedDomainEntry } from '../engine/threatlist.js';
 
 export const REMOTE_ALARM = 'ls-remote-update';
 const MAX_REMOTE_BYTES = 5 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 30_000;
 
 /** Stable id for a feed URL so entries can be replaced atomically per source. */
 export function remoteSourceId(url) {
@@ -44,27 +45,30 @@ export async function updateRemoteList({ force = false } = {}) {
   const meta = { id: sourceId, name: url.hostname, url: url.href, lastUpdated: sources[sourceId]?.lastUpdated || 0, count: sources[sourceId]?.count || 0, error: '' };
 
   try {
-    const res = await fetch(url.href, { cache: 'no-store', credentials: 'omit', redirect: 'follow' });
+    // A hung server must not keep the worker alive indefinitely.
+    const res = await fetch(url.href, { cache: 'no-store', credentials: 'omit', redirect: 'follow', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const len = Number(res.headers.get('content-length') || 0);
     if (len > MAX_REMOTE_BYTES) throw new Error('Feed larger than 5 MB');
     const text = await res.text();
     if (text.length > MAX_REMOTE_BYTES) throw new Error('Feed larger than 5 MB');
 
-    const { entries, errors } = parseImport(text, { source: sourceId });
-    const existing = await getThreatEntries();
-    const kept = existing.filter((e) => e.source !== sourceId);
+    const parsed = parseImport(text, { source: sourceId });
+    // Feed-poisoning guard: a remote list may not block well-known brand
+    // domains wholesale (google.com, microsoft.com, …).
+    const entries = parsed.entries.filter((e) => !isProtectedDomainEntry(e));
+    const protectedCount = parsed.entries.length - entries.length;
     // Manual/import entries win over remote duplicates.
-    const merged = dedupe([...kept, ...entries]);
-    await setThreatEntries(merged);
+    const { after } = await updateThreatEntries((existing) => dedupe([...existing.filter((e) => e.source !== sourceId), ...entries]));
     meta.lastUpdated = Date.now();
-    meta.count = merged.filter((e) => e.source === sourceId).length;
-    meta.skipped = errors.length;
+    meta.count = after.filter((e) => e.source === sourceId).length;
+    meta.skipped = parsed.errors.length;
+    meta.protected = protectedCount;
     sources[sourceId] = meta;
     await setThreatSources(sources);
-    return { ok: true, count: meta.count, skipped: errors.length };
+    return { ok: true, count: meta.count, skipped: parsed.errors.length, protected: protectedCount };
   } catch (err) {
-    meta.error = err.message;
+    meta.error = err.name === 'TimeoutError' ? `No response within ${FETCH_TIMEOUT_MS / 1000} s` : err.message;
     meta.lastAttempt = Date.now();
     sources[sourceId] = meta;
     await setThreatSources(sources);

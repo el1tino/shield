@@ -9,6 +9,18 @@
  * the suffixes users actually encounter and keeps the bundle small. It only
  * affects *where we split* a hostname, never whether it is flagged.
  */
+/**
+ * Shared hosting platforms where anyone can register a subdomain. A label
+ * here (paypal.github.io) is chosen by an account holder, not bought from a
+ * registrar, so an *exact* brand name on these is normally the brand's own
+ * account. Look-alikes (paypa1.github.io) are still flagged.
+ */
+export const HOSTING_SUFFIXES = new Set([
+  'github.io', 'gitlab.io', 'pages.dev', 'vercel.app', 'netlify.app', 'herokuapp.com', 'web.app',
+  'firebaseapp.com', 'azurewebsites.net', 'cloudfront.net', 'amazonaws.com', 'blogspot.com',
+  'wordpress.com', 'weebly.com', 'wixsite.com', 'workers.dev', 'r2.dev', 'glitch.me',
+]);
+
 const MULTI_LABEL_SUFFIXES = new Set([
   'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'ltd.uk', 'plc.uk', 'net.uk',
   'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
@@ -67,6 +79,21 @@ export function isLocalHost(hostname) {
   const h = hostname.toLowerCase();
   return h === 'localhost' || h.endsWith('.localhost') || h === '[::1]'
     || h === '127.0.0.1' || h.startsWith('127.') || h.endsWith('.local');
+}
+
+/**
+ * Hosts that can only exist on the user's own network: loopback, RFC 1918 /
+ * link-local IPv4, mDNS (.local), RFC 8375 (.home.arpa), common LAN suffixes
+ * and single-label intranet names. Router admin pages and intranet tools live
+ * here and are routinely served over plain HTTP, so page-level transport
+ * checks are skipped for them.
+ */
+export function isPrivateNetworkHost(hostname) {
+  if (!hostname) return false;
+  const h = hostname.toLowerCase().replace(/\.$/, '');
+  if (isLocalHost(h) || isPrivateIp(h)) return true;
+  if (/\.(lan|home|home\.arpa|internal|intranet|corp|localdomain)$/.test(h)) return true;
+  return !h.includes('.') && !h.startsWith('[');
 }
 
 export function isPrivateIp(hostname) {
@@ -170,21 +197,42 @@ export function isIdnHostname(hostname) {
 }
 
 /**
+ * TLDs accepted for *bare* domain-looking text ("paypal.com"). Anything with
+ * an explicit scheme, "www." or a path is trusted regardless; bare text has to
+ * end in one of these, or in a two-letter ccTLD that is not also a common
+ * file extension or tech-name suffix. Without this, link text such as
+ * "Node.js", "Vue.js" or "README.md" was parsed as a domain and produced a
+ * text/href mismatch on perfectly normal links.
+ */
+const BARE_TEXT_TLDS = new Set([
+  'com', 'net', 'org', 'edu', 'gov', 'mil', 'int', 'info', 'biz', 'co', 'io', 'me', 'app', 'dev',
+  'xyz', 'top', 'online', 'site', 'shop', 'store', 'live', 'click', 'link', 'zip', 'mov', 'icu',
+  'cloud', 'tech', 'pro', 'name', 'mobi', 'support', 'help', 'email', 'bank', 'pay', 'money',
+]);
+const FILE_LIKE_CCTLDS = new Set(['js', 'ts', 'md', 'sh', 'py', 'rb', 'rs', 'cs', 'pl', 'cc', 'ps', 'ai', 'so', 'mm', 'gz', 'db', 'el', 'go', 'vb', 'kt', 'hs', 'ml']);
+
+const TEXT_URL_RE = /(https?:\/\/)?(www\.)?((?:[a-z0-9\u00a1-\uffff-]+\.)+(?:[a-z\u00a1-\uffff]{2,}))([/:?#][^\s]*)?(?=$|\s|[),;!"'])/i;
+
+/**
  * Extract the first thing that looks like a URL or a domain from free text
  * (anchor text such as "https://www.paypal.com/login" or "chase.com").
  * @returns {string|null} hostname in lower case, or null
  */
-const TEXT_URL_RE = /(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9\u00a1-\uffff-]+\.)+(?:[a-z\u00a1-\uffff]{2,}))(?:[/:?#]|$|\s)/i;
-
 export function extractHostnameFromText(text) {
   if (!text) return null;
   const m = String(text).trim().match(TEXT_URL_RE);
   if (!m) return null;
-  const candidate = m[1].toLowerCase().replace(/\.$/, '');
+  const [, scheme, www, hostPart, rest] = m;
+  const candidate = hostPart.toLowerCase().replace(/\.$/, '');
   // Reject things like "e.g." or version numbers "v1.2".
   if (!/^[a-z0-9\u00a1-\uffff-]+(\.[a-z0-9\u00a1-\uffff-]+)+$/.test(candidate)) return null;
   const tld = candidate.split('.').pop();
   if (!/^[a-z\u00a1-\uffff]{2,}$/.test(tld)) return null;
+  const explicit = Boolean(scheme || www || (rest && rest.startsWith('/')));
+  if (!explicit) {
+    const ok = BARE_TEXT_TLDS.has(tld) || /^xn--/.test(tld) || (tld.length === 2 && !FILE_LIKE_CCTLDS.has(tld));
+    if (!ok) return null;
+  }
   try {
     return new URL('http://' + candidate).hostname;
   } catch {

@@ -76,7 +76,7 @@ function renderRemote() {
   const status = $('#remote-status');
   status.className = 'small' + (remoteMeta?.error ? ' err' : '');
   status.textContent = remoteMeta
-    ? `${remoteMeta.count} entries · last updated ${fmtRelative(remoteMeta.lastUpdated)}${remoteMeta.error ? ` · error: ${remoteMeta.error}` : ''}`
+    ? `${remoteMeta.count} entries · last updated ${fmtRelative(remoteMeta.lastUpdated)}${remoteMeta.protected ? ` · ${remoteMeta.protected} brand-domain entries ignored` : ''}${remoteMeta.error ? ` · error: ${remoteMeta.error}` : ''}`
     : (r.enabled ? 'Not fetched yet.' : 'Disabled.');
 }
 
@@ -97,6 +97,40 @@ async function clearSource(src) {
   if (!confirm(`Remove every entry from "${sourceLabel(src)}"? Other sources are untouched.`)) return;
   await send(MSG.THREAT_LIST_CLEAR_SOURCE, { source: src });
   await load();
+}
+
+/**
+ * Save the remote-feed settings. Before enabling a feed, ask for host access
+ * to *that origin only*: without it, a cross-origin fetch from the extension
+ * fails unless the server sends CORS headers. This keeps the permission
+ * footprint to exactly the one host the user chose.
+ * Must run inside the click handler (permissions.request needs a user gesture).
+ */
+async function saveRemote() {
+  const url = $('#remote-url').value.trim();
+  const enabled = $('#remote-enabled').checked;
+  const status = $('#remote-status');
+  if (url) {
+    let origin;
+    try {
+      const u = new URL(url);
+      if (!/^https?:$/.test(u.protocol)) throw new Error('Only http(s) URLs are supported');
+      if (u.protocol === 'http:') status.textContent = 'Warning: plain HTTP feeds can be tampered with in transit. Prefer https.';
+      origin = `${u.protocol}//${u.hostname}/*`;
+    } catch (err) {
+      status.className = 'small err';
+      status.textContent = err.message;
+      return false;
+    }
+    const granted = await browser.permissions.request({ origins: [origin] }).catch(() => false);
+    if (!granted) {
+      status.className = 'small err';
+      status.textContent = `Link Shield needs permission to contact ${new URL(url).hostname} to download the list.`;
+      return false;
+    }
+  }
+  await send(MSG.THREAT_LIST_SET_REMOTE, { remoteList: { enabled, url, intervalHours: Number($('#remote-interval').value) || 24 } });
+  return true;
 }
 
 async function importText(text) {
@@ -123,11 +157,11 @@ function init() {
     e.target.value = '';
   });
   $('#btn-remote-save').addEventListener('click', async () => {
-    await send(MSG.THREAT_LIST_SET_REMOTE, { remoteList: { enabled: $('#remote-enabled').checked, url: $('#remote-url').value.trim(), intervalHours: Number($('#remote-interval').value) || 24 } });
+    if (!(await saveRemote())) return;
     await load();
   });
   $('#btn-remote-now').addEventListener('click', async () => {
-    await send(MSG.THREAT_LIST_SET_REMOTE, { remoteList: { enabled: $('#remote-enabled').checked, url: $('#remote-url').value.trim(), intervalHours: Number($('#remote-interval').value) || 24 } });
+    if (!(await saveRemote())) return;
     $('#remote-status').textContent = 'Fetching…';
     const res = await send(MSG.THREAT_LIST_UPDATE_NOW);
     await load();
