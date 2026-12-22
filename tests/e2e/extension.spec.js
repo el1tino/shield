@@ -116,5 +116,14 @@ test('dashboard shows history and statistics from the scans above', async ({ con
   await expect(page.locator('#history tbody tr').first()).toContainText('page');
   await expect(page.locator('#trend svg')).toBeVisible();
   await expect(page.locator('#reasons svg')).toBeVisible();
+  // No chart text is cut off, on a wide or a narrow window.
+  for (const width of [1280, 420]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.reload();
+    await expect(page.locator('#reasons svg text').first()).toBeVisible();
+    expect(await page.evaluate(() => [...document.querySelectorAll('#trend svg text, #reasons svg text, #domains svg text, #where svg text')]
+      .filter((t) => { const b = t.getBBox(); return b.x < 0 || b.x + b.width > t.ownerSVGElement.viewBox.baseVal.width; })
+      .map((t) => t.textContent))).toEqual([]);
+  }
   await page.close();
 });

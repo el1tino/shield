@@ -46,7 +46,7 @@ export function niceScale(maxValue, targetTicks = 4) {
 export function lineChart(container, data) {
   container.replaceChildren();
   const W = Math.max(320, container.clientWidth || 600), H = 260;
-  const pad = { l: 36, r: 12, t: 12, b: 28 };
+  const pad = { l: 36, r: 20, t: 12, b: 28 };
   const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
   const { step: tickStep, max } = niceScale(Math.max(...data.series.flatMap((s) => s.values)));
   const n = data.labels.length;
@@ -82,26 +82,43 @@ export function lineChart(container, data) {
   container.append(legend);
 }
 
+/** Shorten a label that does not fit; the full text stays available on hover. */
+function fitText(node, width) {
+  const full = node.textContent;
+  for (let n = full.length - 1; n > 0 && node.getComputedTextLength() > width; n--) node.textContent = full.slice(0, n).trimEnd() + '…';
+  if (node.textContent !== full) node.append(svgEl('title', {}, [document.createTextNode(full)]));
+}
+
 /** Horizontal bar chart: [{label, value, color}] */
 export function barChart(container, items, { maxBars = 10 } = {}) {
   container.replaceChildren();
   const rows = items.slice(0, maxBars);
   if (!rows.length) { container.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'No data yet.' })); return; }
-  const W = Math.max(320, container.clientWidth || 600), rowH = 26, labelW = Math.min(240, W * 0.42);
+  const W = Math.max(320, container.clientWidth || 600), rowH = 26;
   const H = rows.length * rowH + 8;
   const max = Math.max(1, ...rows.map((r) => r.value));
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img', 'aria-label': 'Breakdown' });
+  container.append(svg); // text can only be measured once it is in the page
+  const labels = rows.map((r, i) => {
+    const t = textEl(0, i * rowH + 20, r.label, { 'text-anchor': 'end', fill: 'var(--ls-text-2)' });
+    svg.append(t);
+    return t;
+  });
+  const longest = Math.max(...labels.map((t) => t.getComputedTextLength()));
+  const labelW = Math.min(W * 0.58, Math.max(Math.min(240, W * 0.42), longest + 12));
+  for (const t of labels) {
+    t.setAttribute('x', labelW - 8);
+    fitText(t, labelW - 10);
+  }
   rows.forEach((r, i) => {
     const y = i * rowH + 4;
     const w = ((W - labelW - 50) * r.value) / max;
-    svg.append(textEl(labelW - 8, y + 16, r.label, { 'text-anchor': 'end', fill: 'var(--ls-text-2)' }));
     svg.append(svgEl('rect', { x: labelW, y: y + 4, width: W - labelW - 50, height: rowH - 10, rx: 4, fill: 'var(--ls-surface-2)' }));
     const rect = svgEl('rect', { x: labelW, y: y + 4, width: Math.max(3, w), height: rowH - 10, rx: 4, fill: r.color || 'var(--ls-chart-1)' });
     rect.append(svgEl('title', {}, [document.createTextNode(`${r.label}: ${r.value}`)]));
     svg.append(rect);
     svg.append(textEl(W - 42, y + 16, String(r.value), { fill: 'var(--ls-text)', 'font-weight': 700 }));
   });
-  container.append(svg);
 }
 
 /** Stacked single bar (risk breakdown). segments: [{label, value, color}] */
