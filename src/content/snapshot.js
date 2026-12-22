@@ -60,7 +60,40 @@ export function collectMeta(doc = document) {
   return meta;
 }
 
-/** Alt text of logo-ish images and aria-labels of header links. */
+/** Places where other companies' logos live: buttons, footers, social and payment rows. */
+const OPTION_CONTEXT = [
+  'button', '[role="button"]', '[class*="btn" i]', '[class*="button" i]', 'label', 'footer', '[role="contentinfo"]', 'aside', 'iframe',
+  ...['social', 'share', 'follow', 'oauth', 'sso', 'payment', 'pay-', 'checkout', 'partner', 'sponsor', 'integration', 'provider'].map((w) => `[class*="${w}" i]`),
+].join(', ');
+
+/** "/", "/en", "/en-us/", "/us/home", "/index.html": where a logo normally links. */
+const HOME_PATH = /^\/([a-z]{2}([-_][a-z]{2})?\/?)?(home|index\.\w+)?\/?$/i;
+
+/**
+ * Is this logo-like element part of the page's own identity? Ordinary sites
+ * show other companies' logos all the time ("Sign in with Google", a Facebook
+ * icon in the footer, PayPal at checkout), and those say nothing about who
+ * the page claims to be. An identity logo is not inside a button, footer or
+ * options row, links nowhere or to a home page, and comes before the password
+ * field (or, without one, sits in the page header).
+ */
+function isOwnLogo(el, doc) {
+  const password = [...doc.querySelectorAll('input[type="password"]')].pop();
+  const options = el.closest(OPTION_CONTEXT);
+  // A wrapper that also holds the password field is the page itself (<body class="sso">), not an options row.
+  if (options && !(password && options.contains(password))) return false;
+  const href = el.closest('a[href]')?.getAttribute('href');
+  if (href && !/^(#|javascript:)/i.test(href)) {
+    try {
+      const u = new URL(href, doc.baseURI);
+      if (/^https?:$/.test(u.protocol) && !HOME_PATH.test(u.pathname)) return false;
+    } catch { return false; }
+  }
+  if (password) return Boolean(el.compareDocumentPosition(password) & 4 /* DOCUMENT_POSITION_FOLLOWING */);
+  return Boolean(el.closest('header, nav, [role="banner"], a[href="/"]'));
+}
+
+/** Alt text / aria-label of the elements that look like the page's own logo. */
 export function collectLogoAlts(doc = document) {
   const out = new Set();
   const selectors = [
@@ -70,7 +103,7 @@ export function collectLogoAlts(doc = document) {
   for (const sel of selectors) {
     for (const el of doc.querySelectorAll(sel)) {
       const v = (el.getAttribute('alt') || el.getAttribute('aria-label') || '').trim();
-      if (v) out.add(v.slice(0, 120));
+      if (v && isOwnLogo(el, doc)) out.add(v.slice(0, 120));
       if (out.size > 12) return [...out];
     }
   }
@@ -79,7 +112,7 @@ export function collectLogoAlts(doc = document) {
 
 /** Alt text of the first images: often the masthead, but also article photos (weak evidence). */
 export function collectLeadImageAlts(doc = document) {
-  return [...doc.images].slice(0, 3).map((img) => (img.alt || '').trim().slice(0, 120)).filter(Boolean);
+  return [...doc.images].slice(0, 3).filter((img) => isOwnLogo(img, doc)).map((img) => (img.alt || '').trim().slice(0, 120)).filter(Boolean);
 }
 
 export function collectHeadings(doc = document) {

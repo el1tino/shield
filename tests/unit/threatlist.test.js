@@ -1,5 +1,5 @@
 import {
-  classifyIndicator, makeEntry, dedupe, parseImport, exportEntries, buildIndex, matchThreatList, blockableDomains,
+  classifyIndicator, makeEntry, dedupe, parseImport, exportEntries, buildIndex, matchThreatList, blockableDomains, isProtectedDomainEntry, trustScope,
 } from '../../src/engine/threatlist.js';
 
 describe('classifyIndicator', () => {
@@ -92,4 +92,59 @@ describe('matching', () => {
   test('blockableDomains only returns domains', () => {
     expect(blockableDomains([makeEntry({ value: 'a.example' }), makeEntry({ value: 'https://b.example/p' })])).toEqual(['a.example']);
   });
+});
+
+describe('addresses written another way', () => {
+  const index = buildIndex([makeEntry({ value: 'evil.example' }), makeEntry({ value: 'https://ok.example/bad/path' })]);
+  test.each([
+    'https://evil.example./login', 'https://sub.evil.example./', 'https://paypal.com@evil.example/', 'https://EVIL.example/',
+    'https://user:pw@ok.example/bad/path', 'https://ok.example./bad/path',
+  ])('%s still matches', (href) => expect(matchThreatList(href, index)).not.toBeNull());
+  test('a root dot typed by the user is dropped', () => expect(makeEntry({ value: 'evil.example.' })?.value ?? makeEntry({ value: 'https://evil.example./' }).value).toBe('evil.example'));
+});
+
+describe('chosen type wins over the shape of the input', () => {
+  test.each([
+    ['https://evil.example/login', 'domain', 'domain', 'evil.example'],
+    ['billing@evil.example', 'domain', 'domain', 'evil.example'],
+    ['https://evil.example/login', 'email', 'email', 'evil.example'],
+    ['evil.example', 'url', 'url', 'http://evil.example'],
+    ['evil.example', 'nonsense', 'domain', 'evil.example'],
+  ])('%s as %s', (value, type, outType, outValue) => expect(makeEntry({ value, type })).toMatchObject({ type: outType, value: outValue }));
+  test('entries saved before this rule are repaired when used', () => {
+    const old = { ...makeEntry({ value: 'evil.example' }), value: 'https://evil.example/login' };
+    expect(matchThreatList('https://evil.example/', buildIndex([old]))).toBe(old);
+    expect(blockableDomains([old])).toEqual(['evil.example']);
+  });
+  test('names the browser would reject are left out of the block rule', () => {
+    const bad = { ...makeEntry({ value: 'evil.example' }), value: 'not a host' };
+    expect(blockableDomains([bad, makeEntry({ value: 'evil.example' }), makeEntry({ value: '10.1.2.3' })])).toEqual(['evil.example', '10.1.2.3']);
+  });
+});
+
+describe('commas in imports', () => {
+  test('a URL containing commas is kept whole', () => {
+    expect(parseImport('https://evil.example/a,b/login').entries[0].value).toBe('https://evil.example/a,b/login');
+    expect(parseImport('https://evil.example/a,b,scam,from SMS, March').entries[0]).toMatchObject({ value: 'https://evil.example/a,b', category: 'scam', note: 'from SMS, March' });
+  });
+  test('our own CSV export imports back unchanged', () => {
+    const list = [
+      makeEntry({ value: 'evil.example', note: 'seen in "SMS", March' }), makeEntry({ value: 'https://evil.example/a,b', category: 'scam' }),
+      makeEntry({ value: 'x@y.example', note: '' }), makeEntry({ value: 'two.example', note: 'line one\nline two' }),
+    ];
+    const pick = (e) => [e.type, e.value, e.category, e.note.replace(/\n/g, ' ')];
+    expect(parseImport(exportEntries(list, 'csv')).entries.map(pick)).toEqual(list.map(pick));
+  });
+});
+
+test('a remote feed may not block a whole shared suffix', () => {
+  for (const value of ['co.uk', 'vercel.app', 'github.io', 'paypal.com']) expect(isProtectedDomainEntry(makeEntry({ value }))).toBe(true);
+  for (const value of ['evil.co.uk', 'scam.vercel.app']) expect(isProtectedDomainEntry(makeEntry({ value }))).toBe(false);
+});
+
+test('trusting a page on a shared platform trusts that host only', () => {
+  expect(trustScope('www.myclub.example')).toBe('myclub.example');
+  expect(trustScope('contoso.sharepoint.com')).toBe('contoso.sharepoint.com');
+  expect(trustScope('sites.google.com')).toBe('sites.google.com');
+  expect(trustScope('me.github.io')).toBe('me.github.io');
 });

@@ -35,6 +35,7 @@ const ENTRIES = {
   'options/options.js': 'src/options/options.js',
   'threatlist/threatlist.js': 'src/threatlist/threatlist.js',
   'warning/warning.js': 'src/warning/warning.js',
+  'welcome/welcome.js': 'src/welcome/welcome.js',
 };
 
 /** Per-browser extras: Chrome plays audio from an offscreen document (MV3 workers have no DOM). */
@@ -48,6 +49,7 @@ const STATIC = [
   'options/options.html', 'options/options.css',
   'threatlist/threatlist.html', 'threatlist/threatlist.css',
   'warning/warning.html', 'warning/warning.css',
+  'welcome/welcome.html', 'welcome/welcome.css',
   'shared/theme.css',
   'content/content.css',
 ];

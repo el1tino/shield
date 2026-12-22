@@ -56,6 +56,21 @@ export function parseUrl(href, base) {
   }
 }
 
+/**
+ * Hostname in the one form everything else compares against: lower case and
+ * without the root dot. "evil.com." is the same site as "evil.com", so
+ * without this a trailing dot walks past every exact-match list.
+ */
+export function canonicalHost(hostname) {
+  return String(hostname || '').toLowerCase().replace(/\.+$/, '');
+}
+
+/** A suffix under which unrelated parties register names (co.uk, vercel.app). */
+export function isPublicSuffix(domain) {
+  const d = canonicalHost(domain);
+  return MULTI_LABEL_SUFFIXES.has(d) || HOSTING_SUFFIXES.has(d);
+}
+
 /** Schemes we analyse. Everything else (javascript:, tel:, data:) is skipped. */
 export function isAnalysableScheme(url) {
   return url && (url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:');
@@ -170,8 +185,8 @@ export function splitHostname(hostname) {
 /** True if `hostname` is `domain` or a subdomain of it. */
 export function hostMatchesDomain(hostname, domain) {
   if (!hostname || !domain) return false;
-  const h = hostname.toLowerCase();
-  const d = domain.toLowerCase();
+  const h = canonicalHost(hostname);
+  const d = canonicalHost(domain);
   return h === d || h.endsWith('.' + d);
 }
 
@@ -289,6 +304,12 @@ export function normalizeUrl(input) {
   const u = parseUrl(input);
   if (!u) return String(input || '').trim().toLowerCase();
   u.hash = '';
+  // "https://paypal.com@evil.com./x" opens the same page as "https://evil.com/x".
+  if (/^https?:$/.test(u.protocol)) {
+    u.username = '';
+    u.password = '';
+    if (u.hostname.endsWith('.')) u.hostname = canonicalHost(u.hostname);
+  }
   let s = u.href.toLowerCase();
   if (s.endsWith('/')) s = s.slice(0, -1);
   return s;

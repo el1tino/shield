@@ -7,7 +7,7 @@
  * `source` is 'manual', 'import' or 'remote:<listId>' so that a whole import
  * or remote feed can be cleared without touching hand-added entries.
  */
-import { parseUrl, normalizeUrl, splitHostname } from './url.js';
+import { parseUrl, normalizeUrl, splitHostname, canonicalHost, isPublicSuffix } from './url.js';
 import { KNOWN_BRAND_DOMAINS } from './constants.js';
 
 export const CATEGORIES = ['phishing', 'malware', 'scam', 'spam', 'suspicious', 'other'];
@@ -26,18 +26,18 @@ export function classifyIndicator(raw) {
     const u = parseUrl(s);
     if (!u) return null;
     const bareHost = (u.pathname === '/' || u.pathname === '') && !u.search;
-    return bareHost ? { type: 'domain', value: u.hostname.toLowerCase() } : { type: 'url', value: normalizeUrl(s) };
+    return bareHost ? { type: 'domain', value: canonicalHost(u.hostname) } : { type: 'url', value: normalizeUrl(s) };
   }
   // host with path -> url
   if (/^[^\s/]+\.[^\s/]+\/\S*/.test(s)) {
     const u = parseUrl('http://' + s);
     if (!u) return null;
-    return (u.pathname === '/' && !u.search) ? { type: 'domain', value: u.hostname } : { type: 'url', value: normalizeUrl('http://' + s) };
+    return (u.pathname === '/' && !u.search) ? { type: 'domain', value: canonicalHost(u.hostname) } : { type: 'url', value: normalizeUrl('http://' + s) };
   }
   // bare domain
   if (/^[a-z0-9\u00a1-\uffff.-]+\.[a-z\u00a1-\uffff]{2,}$/i.test(s) || /^(\d{1,3}\.){3}\d{1,3}$/.test(s)) {
     const u = parseUrl('http://' + s);
-    return u ? { type: 'domain', value: u.hostname.toLowerCase() } : null;
+    return u ? { type: 'domain', value: canonicalHost(u.hostname) } : null;
   }
   return null;
 }
@@ -46,15 +46,25 @@ export function makeId() {
   return 'tl_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
+/**
+ * Turn a classified indicator into the type the user asked for. Pasting a
+ * full address and choosing "Domain" must block that domain: storing the
+ * address as a domain value would match nothing.
+ */
+function coerceIndicator({ type, value }, wanted) {
+  if (!['url', 'domain', 'email'].includes(wanted) || wanted === type) return { type, value };
+  if (wanted === 'url') return type === 'domain' ? { type: 'url', value: normalizeUrl('http://' + value) } : { type, value };
+  const host = type === 'url' ? canonicalHost(parseUrl(value)?.hostname) : value.split('@').pop();
+  return host ? { type: wanted, value: host } : { type, value };
+}
+
 /** Build a normalised entry from user input. Returns null if invalid. */
 export function makeEntry({ value, type, category = 'phishing', note = '', source = 'manual' }, now = Date.now()) {
   const classified = classifyIndicator(value);
   if (!classified) return null;
-  const finalType = type && ['url', 'domain', 'email'].includes(type) ? type : classified.type;
   return {
     id: makeId(),
-    type: finalType,
-    value: finalType === 'url' ? normalizeUrl(classified.value.includes('://') ? classified.value : 'http://' + classified.value) : classified.value,
+    ...coerceIndicator(classified, type),
     category: CATEGORIES.includes(category) ? category : 'other',
     note: String(note || '').slice(0, 500),
     source,
@@ -76,6 +86,36 @@ export function dedupe(entries) {
     seen.add(k);
     return true;
   });
+}
+
+/** Split one CSV line, honouring "quoted, fields" and doubled quotes. */
+function splitCsvLine(line) {
+  const cols = [];
+  let cur = '', quoted = false, wasQuoted = false;
+  const push = () => { cols.push(wasQuoted ? cur : cur.trim()); cur = ''; wasQuoted = false; };
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) {
+      if (ch !== '"') cur += ch;
+      else if (line[i + 1] === '"') { cur += '"'; i += 1; } else quoted = false;
+    } else if (ch === '"' && !cur.trim() && !wasQuoted) { quoted = true; wasQuoted = true; cur = ''; } else if (ch === ',') push();
+    else if (!wasQuoted || ch.trim()) cur += ch;
+  }
+  push();
+  return cols;
+}
+
+/**
+ * One headerless "value,category,note" line. Commas are legal in URLs, so the
+ * value ends at the first known category; a URL line with no category and no
+ * spaces is one address, not a truncated one.
+ */
+function parsePlainLine(line) {
+  const cols = splitCsvLine(line);
+  const cat = cols.findIndex((c, i) => i > 0 && CATEGORIES.includes(c.toLowerCase()));
+  if (cat > 0) return { value: cols.slice(0, cat).join(','), category: cols[cat].toLowerCase(), note: cols.slice(cat + 1).join(', ') };
+  if (cols.length > 1 && cols[0].includes('/') && !/[\s"]/.test(line)) return { value: line };
+  return { value: cols[0], category: cols[1] || undefined, note: cols.slice(2).join(', ') };
 }
 
 /**
@@ -116,17 +156,15 @@ export function parseImport(text, { source = 'import', now = Date.now() } = {}) 
     // hosts file style
     const hosts = line.match(/^(?:0\.0\.0\.0|127\.0\.0\.1)\s+(\S+)/);
     if (hosts) line = hosts[1];
-    const cols = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
-    if (!header && cols.length > 1 && cols.map((c) => c.toLowerCase()).includes('value')) {
-      header = cols.map((c) => c.toLowerCase());
-      continue;
-    }
     let obj;
     if (header) {
+      const cols = splitCsvLine(line);
       obj = {};
       header.forEach((h, i) => { obj[h] = cols[i]; });
     } else {
-      obj = { value: cols[0], category: cols[1], note: cols.slice(2).join(',') };
+      const names = splitCsvLine(line).map((c) => c.toLowerCase());
+      if (names.length > 1 && names.includes('value')) { header = names; continue; }
+      obj = parsePlainLine(line);
     }
     const e = makeEntry({ ...obj, source }, now);
     if (e) entries.push(e); else errors.push(line);
@@ -137,7 +175,8 @@ export function parseImport(text, { source = 'import', now = Date.now() } = {}) 
 /** Serialise entries for export. */
 export function exportEntries(entries, format = 'json') {
   if (format === 'csv') {
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    // One entry per line: the importer reads line by line, so a line break in a note becomes a space.
+    const esc = (v) => `"${String(v ?? '').replace(/\s*[\r\n]+\s*/g, ' ').replace(/"/g, '""')}"`;
     const rows = [['value', 'type', 'category', 'note', 'source', 'addedAt'].join(',')];
     for (const e of entries) rows.push([e.value, e.type, e.category, e.note, e.source, new Date(e.addedAt).toISOString()].map(esc).join(','));
     return rows.join('\n');
@@ -145,12 +184,17 @@ export function exportEntries(entries, format = 'json') {
   return JSON.stringify({ format: 'link-shield-threat-list', version: 1, exportedAt: new Date().toISOString(), entries }, null, 2);
 }
 
+/** Hostname of a domain entry. Lists saved before type coercion may hold a full address here. */
+function entryDomain(e) {
+  return e.value.includes('/') ? canonicalHost(parseUrl(e.value)?.hostname) : e.value;
+}
+
 /** Pre-computed lookup structure for fast matching. */
 export function buildIndex(entries) {
   const idx = { urls: new Map(), domains: new Map(), emails: new Map() };
   for (const e of entries || []) {
-    if (e.type === 'url') idx.urls.set(e.value, e);
-    else if (e.type === 'domain') idx.domains.set(e.value, e);
+    if (e.type === 'url') idx.urls.set(e.value.includes('@') ? normalizeUrl(e.value) : e.value, e);
+    else if (e.type === 'domain') idx.domains.set(entryDomain(e), e);
     else if (e.type === 'email') idx.emails.set(e.value, e);
   }
   return idx;
@@ -183,7 +227,7 @@ export function matchThreatList(href, index) {
     const norm = normalizeUrl(href);
     if (index.urls.has(norm)) return index.urls.get(norm);
   }
-  const host = u.hostname.toLowerCase();
+  const host = canonicalHost(u.hostname);
   for (const d of parentDomains(host)) {
     if (index.domains.has(d)) return index.domains.get(d);
   }
@@ -191,9 +235,24 @@ export function matchThreatList(href, index) {
   return null;
 }
 
-/** Domain-type entries, used for declarativeNetRequest blocking. */
+/**
+ * Hostnames for declarativeNetRequest blocking. The browser rejects a whole
+ * rule update when one name in it is malformed, so anything that is not a
+ * plain ASCII host (or a bracketed IPv6 address) is left out here.
+ */
 export function blockableDomains(entries) {
-  return [...new Set((entries || []).filter((e) => e.type === 'domain').map((e) => e.value))];
+  const hosts = (entries || []).filter((e) => e.type === 'domain').map(entryDomain);
+  return [...new Set(hosts)].filter((h) => /^([a-z0-9_-]+(\.[a-z0-9_-]+)*|\[[0-9a-f:.]+\])$/.test(h));
+}
+
+/**
+ * What "I trust this site" covers: normally the whole registrable domain, but
+ * only the exact host on platforms where strangers have pages too
+ * (contoso.sharepoint.com, sites.google.com).
+ */
+export function trustScope(hostname) {
+  const { registrable } = splitHostname(hostname);
+  return KNOWN_BRAND_DOMAINS.has(registrable) ? canonicalHost(hostname) : registrable;
 }
 
 /**
@@ -209,7 +268,7 @@ export function blockableDomains(entries) {
 export function suggestThreatIndicator(pageUrl, { hostingSuffixes = [] } = {}) {
   const u = parseUrl(pageUrl);
   if (!u || !/^https?:$/.test(u.protocol)) return null;
-  const host = u.hostname.toLowerCase();
+  const host = canonicalHost(u.hostname);
   const { registrable, tld } = splitHostname(host);
   const brandOwned = [...KNOWN_BRAND_DOMAINS].some((d) => registrable === d || registrable.endsWith('.' + d) || host === d || host.endsWith('.' + d));
   const shared = hostingSuffixes.includes(tld);
@@ -219,12 +278,14 @@ export function suggestThreatIndicator(pageUrl, { hostingSuffixes = [] } = {}) {
 
 /**
  * Entries a remote feed may not contain: domain entries that would block a
- * well-known brand wholesale (google.com, microsoft.com, …). A poisoned or
- * buggy feed should not be able to take out the user's mail or bank. The user
- * can still add such an entry manually.
+ * well-known brand wholesale (google.com, microsoft.com, …) or everything
+ * under a shared suffix (co.uk, vercel.app). A poisoned or buggy feed should
+ * not be able to take out the user's mail or bank. The user can still add
+ * such an entry manually.
  */
 export function isProtectedDomainEntry(entry) {
   if (!entry || entry.type !== 'domain') return false;
+  if (isPublicSuffix(entry.value)) return true;
   const { registrable } = splitHostname(entry.value);
   return KNOWN_BRAND_DOMAINS.has(registrable) || KNOWN_BRAND_DOMAINS.has(entry.value);
 }

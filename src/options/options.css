@@ -14,7 +14,11 @@ textarea { min-height: 96px; }
 .save-bar #save-status { margin-right: auto; }
 .save-bar .dirty { color: var(--ls-suspicious); font-weight: 600; }
 .field select:disabled, input[type="range"]:disabled { opacity: .5; }
-.sound-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 16px; align-items: end; }
+.sound-row { display: grid; grid-template-columns: minmax(0, 320px) auto; gap: 16px; align-items: end; justify-content: start; }
+.advanced > summary { cursor: pointer; font-weight: 600; color: var(--ls-text-2); padding: 6px 4px; }
+.advanced > summary:hover { color: var(--ls-text); }
+.advanced[open] { display: flex; flex-direction: column; gap: 16px; }
+.advanced > .card { margin-top: 12px; }
 .sound-row .field { margin: 4px 0; }
 .sound-row .btn { margin-bottom: 6px; }
 input[type="range"] { width: 100%; accent-color: var(--ls-brand); }

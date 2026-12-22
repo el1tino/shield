@@ -10,7 +10,7 @@ import {
   BRANDS, KNOWN_BRAND_DOMAINS, HOMOGLYPHS, SUSPICIOUS_KEYWORDS, WEIGHTS,
 } from './constants.js';
 import {
-  splitHostname, isIpLiteral, isLocalHost, isIdnHostname, toUnicodeHostname,
+  canonicalHost, splitHostname, isIpLiteral, isLocalHost, isIdnHostname, toUnicodeHostname,
   extractHostnameFromText, hostMatchesDomain, HOSTING_SUFFIXES,
 } from './url.js';
 
@@ -130,7 +130,7 @@ function keywordsIn(strings) {
  * @param {object} rules     { suspiciousTlds:Set, shorteners:Set }
  */
 export function buildLinkContext(url, text, rules) {
-  const hostname = url.hostname.toLowerCase();
+  const hostname = canonicalHost(url.hostname);
   const parts = splitHostname(hostname);
   const path = (url.pathname + url.search).toLowerCase();
   const labelWords = parts.labels.flatMap((l) => l.split('-'));
@@ -165,7 +165,7 @@ export function checkTyposquat(ctx) {
   for (const { token: t, norm: tn, brand } of BRAND_INDEX) {
     // 1. Same name after homoglyph normalisation (paypa1.com, pаypal.com).
     if (normNoDash === tn) {
-      if (label !== t) return hit(`"${label}" normalises to "${t}"`);
+      if (label !== t) return hit(`"${label}" is made to look like "${t}"`);
       // The exact brand name on a TLD the brand does not own is usually the
       // brand's own regional site (paypal.de) or an unrelated, older owner
       // (telegram.com is a newspaper). It only counts on a high-abuse TLD or

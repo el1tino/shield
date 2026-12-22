@@ -9,14 +9,14 @@
  * @property {string}   url                 page URL
  * @property {string}   [title]
  * @property {Object.<string,string>} [meta] name/property -> content
- * @property {string[]} [logoAlts]          alt / aria-label of logo-like elements (header, nav, *logo*)
+ * @property {string[]} [logoAlts]          alt / aria-label of the page's *own* logo candidates (see content/snapshot.js)
  * @property {string[]} [leadImageAlts]     alt text of the first images on the page
  * @property {string[]} [headings]          h1/h2 text
  * @property {Array<{action:string, hasPassword:boolean}>} [forms]
  * @property {boolean}  [contextMenuBlocked]
  * @property {boolean}  [keydownBlocked]
  */
-import { WEIGHTS, BRANDS } from './constants.js';
+import { WEIGHTS, BRANDS, brandName } from './constants.js';
 import { parseUrl, splitHostname, isPrivateNetworkHost } from './url.js';
 import { brandsMentionedInText, brandOwning } from './heuristics.js';
 
@@ -55,7 +55,7 @@ export function checkInsecurePasswordForm(snap, pageUrl) {
       return {
         id: 'insecure-password-form',
         weight: WEIGHTS.INSECURE_PASSWORD_FORM,
-        detail: 'Password would be transmitted without encryption',
+        detail: 'The page or its form uses plain HTTP instead of HTTPS',
       };
     }
   }
@@ -72,6 +72,49 @@ export function checkInspectionBlocking(snap) {
     out.push({ id: 'keydown-blocked', weight: WEIGHTS.KEYDOWN_BLOCKED, detail: 'Page cancels F12 / Ctrl+U / Ctrl+Shift+I' });
   }
   return out;
+}
+
+/** Google, Gmail and YouTube are one company: their domain lists overlap. */
+function sameCompany(a, b) {
+  return a === b || a.domains.some((d) => b.domains.includes(d));
+}
+
+/** Words that go with a brand name without changing who it is ("Apple ID", "Chase Online login"). */
+const IDENTITY_WORDS = new Set(('logo id login log in on sign signin account accounts online bank support store app web mail email document documents '
+  + 'cloud acrobat pdf reader meeting meetings community official welcome to your my the by for of with secure security verify verification home '
+  + 'pay music tv com inc us payment billing help center centre').split(' '));
+
+/**
+ * Brands named in texts that say who the page is. Brand names that are also
+ * ordinary words only count when nothing else is in the phrase: "Apple ID"
+ * is Apple, "Apple Valley School" and "Zoom Dental" are not.
+ */
+function identityBrands(texts) {
+  const out = new Set();
+  for (const text of (texts || []).filter(Boolean)) {
+    for (const brand of brandsMentionedInText(text)) {
+      if (!brand.generic || String(text).toLowerCase().split(/[|\u2013\u2014\u00b7:\u00bb\n]|\s-\s/).some((part) => {
+        const words = part.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+        return words.includes(brand.token) && words.every((w) => w === brand.token || IDENTITY_WORDS.has(w));
+      })) out.add(brand);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * The brand the logos claim to be, if they agree on one. Logos of several
+ * companies side by side are a list of sign-in or payment options, not an
+ * identity: a page can only pretend to be one company at a time.
+ */
+function brandFromLogos(logoAlts) {
+  const brands = identityBrands(logoAlts);
+  return brands.length && brands.every((b) => sameCompany(b, brands[0])) ? brands[0] : null;
+}
+
+/** "Sign in with Google" names a sign-in option, not the company the page claims to be. */
+function withoutSignInOptions(text) {
+  return String(text || '').replace(/\b(with|using|via)\s+(?=[A-Z0-9])[\w.]+((\s*[,/]\s*|\s+(or|and)\s+)(?=[A-Z0-9])[\w.]+)*/g, ' ');
 }
 
 /**
@@ -99,28 +142,29 @@ export function checkBrandImpersonation(snap, pageUrl) {
     return {
       id: 'brand-impersonation',
       weight: WEIGHTS.BRAND_IMPERSONATION + (hasPassword ? 20 : 0),
-      detail: `Page loads ${copied.token} sign-in page assets but ${pageUrl.hostname} is not a ${copied.token} domain`,
+      brand: brandName(copied),
+      detail: `Uses ${brandName(copied)}'s own sign-in page files, but ${pageUrl.hostname} does not belong to ${brandName(copied)}`,
     };
   }
 
-  const strongText = [meta['og:site_name'], meta['application-name'], meta['apple-mobile-web-app-title'], ...(snap.logoAlts || [])]
-    .filter(Boolean).join(' \n ');
-  const strong = brandsMentionedInText(strongText)[0];
+  const siteNames = [meta['og:site_name'], meta['application-name'], meta['apple-mobile-web-app-title']];
+  const strong = identityBrands(siteNames)[0] || brandFromLogos(snap.logoAlts);
   if (strong) {
     return {
       id: 'brand-impersonation',
       weight: WEIGHTS.BRAND_IMPERSONATION + (hasPassword ? 20 : 0),
-      detail: `Page is branded as ${strong.token} but ${pageUrl.hostname} is not a ${strong.token} domain`,
+      brand: brandName(strong),
+      detail: `Presents itself as ${brandName(strong)}, but ${pageUrl.hostname} does not belong to ${brandName(strong)}`,
     };
   }
   if (!hasPassword) return null;
-  const weakText = [snap.title, ...(snap.headings || []).slice(0, 3), ...(snap.leadImageAlts || [])].filter(Boolean).join(' \n ');
-  const weak = brandsMentionedInText(weakText)[0];
+  const weak = identityBrands([snap.title, ...(snap.headings || []).slice(0, 3), ...(snap.leadImageAlts || [])].map(withoutSignInOptions))[0];
   if (weak) {
     return {
       id: 'brand-impersonation',
       weight: WEIGHTS.BRAND_IMPERSONATION,
-      detail: `Page mentions ${weak.token} and collects a password, but ${pageUrl.hostname} is unrelated`,
+      brand: brandName(weak),
+      detail: `Mentions ${brandName(weak)} and asks for a password, but ${pageUrl.hostname} does not belong to ${brandName(weak)}`,
     };
   }
   return null;

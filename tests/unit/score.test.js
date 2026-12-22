@@ -14,7 +14,7 @@ describe('precedence', () => {
     const v = scoreLink({ href: 'https://sub.evil.example/anything' }, tl);
     expect(v).toMatchObject({ score: 100, level: 'critical', source: 'threat-list' });
     expect(v.threatEntry.category).toBe('malware');
-    expect(v.reasons[0].label).toBe('Matches your threat list');
+    expect(v.reasons[0].label).toBe('On your threat list');
   });
   test('whitelist beats threat list and heuristics', () => {
     const both = createRules({ threatEntries: [makeEntry({ value: 'paypa1.com' })], whitelist: ['paypa1.com'] });

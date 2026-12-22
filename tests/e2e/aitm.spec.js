@@ -21,6 +21,6 @@ test('a cloned Microsoft sign-in page gets the banner once the password step app
   const banner = page.locator('#link-shield-host .ls-banner');
   await expect(banner).toBeVisible({ timeout: 10_000 });
   await banner.getByRole('button', { name: 'Why?' }).click();
-  await expect(banner).toContainText('loads microsoft sign-in page assets');
+  await expect(banner).toContainText("Microsoft's own sign-in page files");
   await page.close();
 });

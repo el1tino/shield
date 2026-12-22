@@ -43,7 +43,7 @@ test('typosquatted links get badges, tooltips and an interstitial', async ({ con
   const overlay = page.locator('#link-shield-host .ls-overlay');
   await expect(overlay).toBeVisible();
   await expect(overlay).toContainText('paypa1.com');
-  await expect(overlay).toContainText('Look-alike domain');
+  await expect(overlay).toContainText('Address imitates a well-known company');
   await overlay.getByRole('button', { name: /Go back/ }).click();
   await expect(overlay).toHaveCount(0);
   expect(page.url()).toBe(before);
@@ -64,12 +64,12 @@ test('credential-harvesting page triggers the page-level banner', async ({ conte
   const banner = page.locator('#link-shield-host .ls-banner');
   await expect(banner).toBeVisible();
   await expect(banner).toHaveAttribute('data-level', 'critical');
-  await expect(banner).toContainText('phishing or credential-harvesting');
+  await expect(banner).toContainText('This page may be pretending to be PayPal');
   await banner.getByRole('button', { name: 'Why?' }).click();
-  await expect(banner).toContainText('Password form posts to another domain');
-  await expect(banner).toContainText('Page branded as another company');
-  await expect(banner).toContainText('Right-click disabled');
-  await expect(banner).toContainText('Password field over plain HTTP');
+  await expect(banner).toContainText('Sends your password to a different site');
+  await expect(banner).toContainText('Presents itself as PayPal');
+  await expect(banner).toContainText('Page blocks right-click');
+  await expect(banner).toContainText('Password would be sent without encryption');
   await banner.getByRole('button', { name: 'Dismiss' }).click();
   await expect(banner).toHaveCount(0);
   await page.waitForTimeout(600); // let the debounced scan report reach the worker

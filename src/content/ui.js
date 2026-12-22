@@ -36,7 +36,10 @@ const STYLES = `
 .ls-banner ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: #334155; }
 .ls-banner li { margin: 2px 0; }
 .ls-banner li small { color: #64748b; margin-left: 6px; }
-.ls-banner ul[hidden] { display: none; }
+.ls-banner [hidden] { display: none; }
+.ls-banner .ls-help { margin-top: 8px; }
+.ls-confirm { margin-top: 8px; padding: 8px 10px; border: 1px solid #94a3b8; border-radius: 8px; background: rgba(255,255,255,.6); }
+.ls-confirm p { margin-bottom: 8px; }
 .ls-actions { display: flex; gap: 6px; flex-wrap: wrap; flex: 0 0 auto; }
 .ls-btn {
   appearance: none; border: 1px solid #94a3b8; background: #fff; color: #0f172a; border-radius: 6px;
@@ -77,12 +80,18 @@ const STYLES = `
 .ls-dialog li small { color: #64748b; display: block; }
 .ls-dialog footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 18px; }
 .ls-score { font-size: 28px; font-weight: 800; margin-left: auto; }
+@media (max-width: 760px) {
+  .ls-banner { flex-wrap: wrap; }
+  .ls-banner .ls-body { flex-basis: calc(100% - 48px); }
+  .ls-banner > .ls-actions { flex-basis: 100%; }
+}
 @media (prefers-color-scheme: dark) {
   .ls-font { color: #e2e8f0; }
   .ls-banner { background: #3b2a12; }
   .ls-banner[data-level="high"], .ls-banner[data-level="critical"] { background: #3a1616; }
   .ls-banner p, .ls-banner ul { color: #cbd5e1; }
   .ls-banner li small, .ls-dialog li small { color: #94a3b8; }
+  .ls-confirm { background: rgba(15,23,42,.4); border-color: #475569; }
   .ls-btn { background: #1e293b; color: #e2e8f0; border-color: #475569; }
   .ls-btn:hover { background: #273449; }
   .ls-dialog { background: #1e293b; }
@@ -206,25 +215,50 @@ export function hideTooltip() {
 
 /* ------------------------------------------------------------- banner */
 
+const PASSWORD_REASONS = new Set(['cross-origin-password-form', 'insecure-password-form', 'password-form-on-flagged-url']);
+
+/** One sentence that says what is wrong, for someone who will not read further. */
+function bannerTitle(verdict) {
+  if (verdict.source === 'threat-list') return 'This site is on your threat list';
+  const brand = verdict.reasons.find((r) => r.brand)?.brand;
+  if (brand) return `This page may be pretending to be ${brand}`;
+  return verdict.reasons.some((r) => PASSWORD_REASONS.has(r.id)) ? 'This page may be trying to steal your password' : 'This page may be a scam';
+}
+
 let banner = null;
-export function showBanner(verdict, { onDismiss, onReport }) {
+export function showBanner(verdict, { onDismiss, onReport, onTrust }) {
   const root = ensureRoot();
   hideBanner();
-  const details = reasonList(verdict);
-  details.hidden = true;
+  const site = verdict.unicodeHostname || verdict.hostname;
+  const details = h('div', { hidden: true }, [
+    reasonList(verdict),
+    h('p', { class: 'ls-help', text: 'Already typed a password here? Change it now. Open the real site by typing its address yourself, not from a link.' }),
+    h('p', { class: 'ls-help', text: `Risk score ${verdict.score} of 100.` }),
+  ]);
+  // Trusting a site silences every later warning, and a scam page may tell
+  // people to press this very button, so it takes a second, explained step.
+  const confirm = onTrust ? h('div', { class: 'ls-confirm', hidden: true }, [
+    h('p', { text: `Only do this if you know ${site} yourself. Never do it because the page, an e-mail or a caller told you to.` }),
+    h('div', { class: 'ls-actions' }, [
+      h('button', { class: 'ls-btn', text: 'Yes, trust this site', onclick: trusted(async () => { hideBanner(); await onTrust(); }) }),
+      h('button', { class: 'ls-btn primary', text: 'Keep the warning', onclick: () => { confirm.hidden = true; pushPageDown(); } }),
+    ]),
+  ]) : null;
   banner = h('div', { class: 'ls-banner ls-font', 'data-level': verdict.level, role: 'alert' }, [
     shieldSvg(28),
     h('div', { class: 'ls-body' }, [
       h('h2', {}, [
-        'Link Shield: this page looks like a phishing or credential-harvesting site ',
-        h('span', { class: 'ls-pill', 'data-level': verdict.level, text: `${LEVEL_TEXT[verdict.level] || verdict.level} · ${verdict.score}/100` }),
+        `${bannerTitle(verdict)} `,
+        h('span', { class: 'ls-pill', 'data-level': verdict.level, text: LEVEL_TEXT[verdict.level] || verdict.level }),
       ]),
-      h('p', { text: `${SOURCE_LABELS[verdict.source] || verdict.source}. Do not enter passwords or payment details on ${verdict.unicodeHostname || verdict.hostname}.` }),
+      h('p', { text: `Do not type passwords or card details on ${site}. The safest thing is to close this page.` }),
       details,
+      confirm,
     ]),
     h('div', { class: 'ls-actions' }, [
       h('button', { class: 'ls-btn', text: 'Why?', 'aria-expanded': 'false', onclick: trusted((e) => { details.hidden = !details.hidden; e.currentTarget.setAttribute('aria-expanded', String(!details.hidden)); pushPageDown(); }) }),
-      h('button', { class: 'ls-btn danger', text: 'Report as phishing', onclick: trusted((e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'Reported'; onReport?.(); }) }),
+      h('button', { class: 'ls-btn danger', text: 'Block this site', onclick: trusted((e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'Blocked'; onReport?.(); }) }),
+      confirm ? h('button', { class: 'ls-btn', text: 'This site is safe', onclick: trusted(() => { confirm.hidden = false; pushPageDown(); }) }) : null,
       h('button', { class: 'ls-btn', text: 'Dismiss', 'aria-label': 'Dismiss warning', onclick: trusted(() => { hideBanner(); onDismiss?.(); }) }),
     ]),
   ]);
@@ -258,15 +292,15 @@ export function showInterstitial(verdict, { onProceed, onBack }) {
     h('header', { 'data-level': verdict.level }, [
       shieldSvg(32),
       h('div', {}, [
-        h('h1', { id: 'ls-int-title', text: 'Link Shield blocked this link' }),
+        h('h1', { id: 'ls-int-title', text: 'This link looks dangerous' }),
         h('small', { text: SOURCE_LABELS[verdict.source] || verdict.source }),
       ]),
       h('div', { class: 'ls-score', text: `${verdict.score}` }),
     ]),
     h('section', {}, [
-      h('p', { text: 'You are about to open:' }),
+      h('p', { text: 'Link Shield stopped it before it opened. It leads to:' }),
       h('div', { class: 'ls-url', text: verdict.href }),
-      verdict.unicodeHostname !== verdict.hostname ? h('p', {}, [h('strong', { text: 'Displayed domain: ' }), verdict.unicodeHostname, ' — real domain: ', h('code', { text: verdict.hostname })]) : null,
+      verdict.unicodeHostname !== verdict.hostname ? h('p', {}, [h('strong', { text: 'Looks like: ' }), verdict.unicodeHostname, ' — really is: ', h('code', { text: verdict.hostname })]) : null,
       reasonList(verdict),
     ]),
     h('footer', {}, [
@@ -313,7 +347,7 @@ export function showLinkResult(verdict) {
     h('section', {}, [
       h('div', { class: 'ls-url', text: verdict.href }),
       verdict.unicodeHostname && verdict.unicodeHostname !== verdict.hostname ? h('p', {}, ['Displayed as ', h('strong', { text: verdict.unicodeHostname }), ' — real domain ', h('code', { text: verdict.hostname })]) : null,
-      verdict.reasons.length ? reasonList(verdict) : h('p', { text: 'None of the local heuristics or your threat list matched this URL. That is not a guarantee of safety.' }),
+      verdict.reasons.length ? reasonList(verdict) : h('p', { text: 'Nothing suspicious was found in this address. That is not a guarantee that it is safe.' }),
     ]),
     h('footer', {}, [h('button', { class: 'ls-btn primary', text: 'Close', onclick: closeOverlay })]),
   ]);

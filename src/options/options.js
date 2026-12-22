@@ -4,6 +4,7 @@ import { MSG } from '../shared/messages.js';
 import { $, send, downloadText, csvEscape } from '../shared/util.js';
 import { DEFAULT_SUSPICIOUS_TLDS, DEFAULT_SHORTENERS } from '../engine/constants.js';
 import { playAlertTone } from '../shared/alertTone.js';
+import { normalizeWhitelistEntry } from '../shared/historyModel.js';
 
 const fields = ['sensitivity', 'showBadges', 'showInterstitial', 'interstitialLevel', 'showPageBanner', 'pageBannerLevel', 'historyEnabled', 'soundEnabled', 'soundLevel', 'soundVolume'];
 const NUMERIC = new Set(['soundVolume']);
@@ -43,9 +44,9 @@ async function load() {
 async function refreshPermission() {
   const granted = await browser.permissions.contains({ origins: ['<all_urls>'] }).catch(() => false);
   $('#perm-status').textContent = granted
-    ? 'Always-on protection is enabled: every page is scanned automatically and threat-list domains are redirected to the warning page.'
-    : 'On-demand mode: pages are scanned when you click the toolbar button or use the context menu. Threat-list domains are blocked (without the warning page).';
-  $('#perm-mode').textContent = granted ? 'Always-on' : 'On-demand';
+    ? 'Every page and link is checked automatically.'
+    : 'Pages are only checked when you click the Link Shield icon and ask for it. Sites on your threat list are still blocked.';
+  $('#perm-mode').textContent = granted ? 'On' : 'Off';
   $('#perm-mode').className = `pill ${granted ? 'lvl-safe' : 'src-clean'}`;
   $('#btn-grant').hidden = granted;
   $('#btn-revoke').hidden = !granted;
@@ -61,8 +62,12 @@ async function save() {
   settings.suspiciousTlds = splitList($('#suspiciousTlds').value);
   settings.shorteners = splitList($('#shorteners').value);
   await send(MSG.SET_SETTINGS, { settings });
-  await send(MSG.SET_WHITELIST, { whitelist: $('#whitelist').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) });
-  status('Saved.');
+  const wanted = $('#whitelist').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const saved = await send(MSG.SET_WHITELIST, { whitelist: wanted });
+  // Show what was really stored ("https://example.com/x" becomes "example.com"), and say so when a line was not a site.
+  $('#whitelist').value = saved.join('\n');
+  const rejected = wanted.filter((s) => !normalizeWhitelistEntry(s));
+  status(rejected.length ? `Saved, except: ${rejected.slice(0, 3).join(', ')} (not a site address).` : 'Saved.');
 }
 
 async function exportHistory(format) {

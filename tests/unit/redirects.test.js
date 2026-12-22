@@ -104,7 +104,7 @@ describe('copied sign-in pages', () => {
 
   test('a non-Microsoft page loading Microsoft sign-in assets with a password field gets the banner', () => {
     const v = scorePage(kitPage(), rules);
-    expect(v.reasons[0].detail).toMatch(/loads microsoft sign-in page assets/);
+    expect(v.reasons[0].detail).toMatch(/Microsoft's own sign-in page files/);
     expect(v.flagged).toBe(true);
   });
   test('the e-mail step (no password yet) is already suspicious', () => {

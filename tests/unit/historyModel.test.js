@@ -1,4 +1,4 @@
-import { stripPageUrl, mergeHistory, createSerialQueue, normalizeWhitelistEntry, DEDUPE_WINDOW_MS } from '../../src/shared/historyModel.js';
+import { stripPageUrl, mergeHistory, createSerialQueue, normalizeWhitelistEntry, DEDUPE_WINDOW_MS, dayKey, recentDayKeys } from '../../src/shared/historyModel.js';
 
 const ev = (over = {}) => ({ ts: 1_000_000, type: 'link', source: 'heuristic', url: 'https://evil.example/', pageDomain: 'mail.example', level: 'high', ...over });
 
@@ -55,4 +55,17 @@ describe('normalizeWhitelistEntry', () => {
     ['  intranet.example  ', 'intranet.example'], ['https://example.com/', 'example.com'],
   ])('%s -> %s', (input, expected) => expect(normalizeWhitelistEntry(input)).toBe(expected));
   test.each(['', 'not a domain', 'user@example.com'])('rejects %s', (input) => expect(normalizeWhitelistEntry(input)).toBeNull());
+});
+
+describe('calendar days', () => {
+  test('a day is the local day, not the UTC one', () => {
+    expect(dayKey(new Date(2026, 11, 22, 0, 30).getTime())).toBe('2026-12-22');
+    expect(dayKey(new Date(2026, 11, 22, 23, 30).getTime())).toBe('2026-12-22');
+  });
+  test('the last days are consecutive, also across a clock change and a month end', () => {
+    const keys = recentDayKeys(10, new Date(2026, 2, 31, 0, 15).getTime());
+    expect(keys[0]).toBe('2026-03-22');
+    expect(keys[9]).toBe('2026-03-31');
+    expect(new Set(keys).size).toBe(10);
+  });
 });

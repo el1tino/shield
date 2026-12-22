@@ -12,7 +12,7 @@
 import {
   DEFAULT_SUSPICIOUS_TLDS, DEFAULT_SHORTENERS, SENSITIVITY_PRESETS, REASON_LABELS, WEIGHTS,
 } from './constants.js';
-import { parseUrl, isAnalysableScheme, hostMatchesDomain, toUnicodeHostname, splitHostname, isPrivateNetworkHost, findRedirectTarget, isLinkWrapper, isOAuthAuthorizeUrl } from './url.js';
+import { parseUrl, isAnalysableScheme, canonicalHost, hostMatchesDomain, toUnicodeHostname, splitHostname, isPrivateNetworkHost, findRedirectTarget, isLinkWrapper, isOAuthAuthorizeUrl } from './url.js';
 import { buildLinkContext, runLinkHeuristics, brandOwning } from './heuristics.js';
 import { runPageHeuristics } from './pageSignals.js';
 import { matchThreatList, buildIndex } from './threatlist.js';
@@ -73,7 +73,7 @@ export function scoreLink(link, rules) {
   const url = parseUrl(link.href, link.pageUrl);
   if (!url || !isAnalysableScheme(url)) return emptyVerdict(link.href);
 
-  const hostname = url.hostname.toLowerCase();
+  const hostname = canonicalHost(url.hostname);
   const base = {
     href: url.href,
     hostname,
@@ -81,8 +81,11 @@ export function scoreLink(link, rules) {
     registrable: splitHostname(hostname).registrable,
   };
 
-  // 1. Whitelist wins.
+  // 1. Whitelist wins, for the site itself. Trusting a site does not extend to
+  // a threat-list entry it forwards to (google.com/url?q=https://evil…).
   if (url.protocol !== 'mailto:' && isWhitelisted(hostname, rules.whitelist)) {
+    const forwarded = analyseRedirect(url, base, link, rules)?.verdict;
+    if (forwarded) return forwarded;
     return { ...base, score: 0, level: 'safe', source: 'whitelist', whitelisted: true, reasons: describeReasons([{ id: 'whitelisted', weight: 0, detail: `${hostname} is on your whitelist` }]) };
   }
 
@@ -103,14 +106,16 @@ export function scoreLink(link, rules) {
   const redirect = analyseRedirect(url, base, link, rules);
   if (redirect?.verdict) return redirect.verdict;
 
-  // Same-site links: skip brand/text checks that only make sense for outbound links.
   // A wrapper (Safe Links, l.facebook.com, …) is not the destination: its own
   // hostname would only produce noise (e.g. "3 subdomain levels"), so only the
   // destination is judged (including link text vs destination). For any other
   // redirector the click really lands on the springboard first, so its own
   // checks stay: otherwise "evil.example/?u=https://X" with text "X" would hide
-  // a text/href mismatch.
-  const wrapped = isLinkWrapper(url) && Boolean(findRedirectTarget(url));
+  // a text/href mismatch. A site's own outbound redirector (l.facebook.com on
+  // facebook.com) is judged like a wrapper: the user is already on that site,
+  // so the only news is where the link leads.
+  const wrapped = (isLinkWrapper(url) && Boolean(findRedirectTarget(url)))
+    || (Boolean(redirect) && base.registrable === pageRegistrable(link));
   const ctx = buildLinkContext(url, link.text, rules);
   const reasons = wrapped ? [] : runLinkHeuristics(ctx);
   if (redirect) {
@@ -127,6 +132,11 @@ export function scoreLink(link, rules) {
   };
 }
 
+function pageRegistrable(link) {
+  const pageUrl = link.pageUrl ? parseUrl(link.pageUrl) : null;
+  return pageUrl ? splitHostname(pageUrl.hostname).registrable : '';
+}
+
 /**
  * Look through a redirect parameter. Returns null when there is nothing to
  * judge, { verdict } when the destination is on the threat list, or
@@ -137,10 +147,9 @@ function analyseRedirect(url, base, link, rules) {
   const found = findRedirectTarget(url);
   if (!found) return null;
   const target = found.url;
-  const targetHost = target.hostname.toLowerCase();
+  const targetHost = canonicalHost(target.hostname);
   const targetReg = splitHostname(targetHost).registrable;
-  const pageUrl = link.pageUrl ? parseUrl(link.pageUrl) : null;
-  const pageReg = pageUrl ? splitHostname(pageUrl.hostname).registrable : '';
+  const pageReg = pageRegistrable(link);
   // Internal redirects, round trips back to the current site (normal SSO) and
   // trusted destinations are not springboards.
   if (!targetReg || targetReg === base.registrable || targetReg === pageReg) return null;
@@ -158,7 +167,11 @@ function analyseRedirect(url, base, link, rules) {
   if (brandOwning(targetReg)) return null; // e.g. a Teams invite bouncing through Microsoft sign-in
 
   const reasons = [];
-  if (isOAuthAuthorizeUrl(url) && brandOwning(base.registrable)) {
+  // Links on the redirector's own site are its normal outbound links or app
+  // sign-ins (github.com -> an app), so only the destination counts there.
+  if (base.registrable === pageReg) {
+    // no springboard signal
+  } else if (isOAuthAuthorizeUrl(url) && brandOwning(base.registrable)) {
     const silent = (url.searchParams.get('prompt') || '').toLowerCase() === 'none';
     reasons.push({
       id: 'oauth-redirect',
@@ -180,7 +193,7 @@ function analyseRedirect(url, base, link, rules) {
 export function scorePage(snapshot, rules) {
   const url = parseUrl(snapshot.url);
   if (!url || !/^https?:$/.test(url.protocol)) return { ...emptyVerdict(snapshot.url), flagged: false };
-  const hostname = url.hostname.toLowerCase();
+  const hostname = canonicalHost(url.hostname);
   const base = { href: url.href, hostname, unicodeHostname: toUnicodeHostname(hostname), registrable: splitHostname(hostname).registrable };
 
   if (isWhitelisted(hostname, rules.whitelist)) {

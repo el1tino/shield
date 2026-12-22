@@ -9,10 +9,26 @@
  */
 import browser from 'webextension-polyfill';
 import { hasAllHostsPermission } from './dnr.js';
+import { createSerialQueue } from '../shared/historyModel.js';
 
 const SCRIPT_ID = 'link-shield-content';
 
-export async function ensureContentScriptRegistration() {
+/** Queued: granting access triggers this twice, and registering an existing id throws. */
+const queue = createSerialQueue();
+export function ensureContentScriptRegistration() {
+  return queue(syncRegistration);
+}
+
+/**
+ * Registration only affects pages loaded later. Right after the user turns
+ * protection on, scan what is already open too, so nobody has to reload.
+ */
+export async function scanOpenTabs() {
+  const tabs = await browser.tabs.query({ url: ['http://*/*', 'https://*/*'] }).catch(() => []);
+  await Promise.all(tabs.filter((t) => !t.discarded).map((t) => injectInto(t.id).catch(() => {})));
+}
+
+async function syncRegistration() {
   if (!browser.scripting?.registerContentScripts) return false;
   const granted = await hasAllHostsPermission();
   const registered = await browser.scripting.getRegisteredContentScripts({ ids: [SCRIPT_ID] }).catch(() => []);

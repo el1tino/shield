@@ -53,16 +53,16 @@ function renderFlagged(flagged, scanned) {
   const empty = $('#flagged-empty');
   empty.hidden = flagged.length > 0;
   empty.classList.toggle('ok', scanned);
-  empty.textContent = scanned ? 'No risky links found on this page.' : 'No scan results yet.';
+  empty.textContent = scanned ? 'No risky links found on this page.' : 'Not checked yet.';
 }
 
 async function refresh() {
   tab = await currentTab();
   if (!tab) return;
   try { hostname = new URL(tab.url || '').hostname; } catch { hostname = ''; }
-  $('#site-host').textContent = hostname || (tab.url ? tab.url.slice(0, 60) : 'Unavailable (grant access or click "Scan this page")');
+  $('#site-host').textContent = hostname || (tab.url ? tab.url.slice(0, 60) : 'This page');
 
-  const { state, alwaysOn } = await send(MSG.GET_TAB_STATE, { tabId: tab.id });
+  const { state, alwaysOn, siteEnabled } = await send(MSG.GET_TAB_STATE, { tabId: tab.id, hostname });
   $('#permission-card').hidden = Boolean(alwaysOn);
 
   // Counters describe links only; the page's own verdict has its own card above.
@@ -73,30 +73,27 @@ async function refresh() {
   $('#count-blocked').textContent = threatHits;
   $('#count-flagged-box').classList.toggle('hot', flagged.length > 0);
   $('#count-blocked-box').classList.toggle('hot', threatHits > 0);
-  $('#status-line').textContent = state
-    ? (state.enabled === false ? 'Link Shield is disabled on this site.' : `Last scan ${new Date(state.updatedAt).toLocaleTimeString()}`)
-    : (alwaysOn ? 'No scan results yet for this tab — the page may still be loading, or it cannot be scanned (browser pages).' : 'Not scanned yet. Click "Scan this page".');
+  $('#status-line').textContent = siteEnabled === false
+    ? 'Link Shield is paused on this site.'
+    : state ? `Last checked ${new Date(state.updatedAt).toLocaleTimeString()}`
+      : (alwaysOn ? 'Not checked yet. The page may still be loading, or it is a browser page that cannot be checked.' : 'Not checked yet. Press "Check this page".');
   $('#site-actions').hidden = !hostname || !/^https?:/.test(tab.url || '');
   const toggle = $('#site-toggle');
-  toggle.checked = state ? state.enabled !== false : true;
+  toggle.checked = siteEnabled !== false;
   toggle.disabled = !hostname;
   $('#site-toggle-label').textContent = toggle.checked ? 'Protecting this site' : 'Paused on this site';
   renderPage(state?.page);
-  renderFlagged(flagged, Boolean(state) && state.enabled !== false);
+  renderFlagged(flagged, Boolean(state) && siteEnabled !== false);
 }
 
 async function enableAlwaysOn() {
   try {
-    const granted = await browser.permissions.request({ origins: ['<all_urls>'] });
-    if (granted) {
-      await send(MSG.PERMISSIONS_CHANGED);
-      $('#status-line').textContent = 'Always-on protection enabled. Reload open tabs to scan them.';
-      await send(MSG.SCAN_ACTIVE_TAB, { tabId: tab?.id });
-    }
+    // The background reacts to the grant itself and checks every open tab.
+    await browser.permissions.request({ origins: ['<all_urls>'] });
+    await refresh();
   } catch (err) {
-    $('#status-line').textContent = 'Permission request failed: ' + err.message;
+    $('#status-line').textContent = 'Could not turn on protection: ' + err.message;
   }
-  refresh();
 }
 
 async function init() {
@@ -105,7 +102,7 @@ async function init() {
   $('#btn-enable-always').addEventListener('click', enableAlwaysOn);
   $('#btn-scan-now').addEventListener('click', async () => {
     const res = await send(MSG.SCAN_ACTIVE_TAB, { tabId: tab?.id });
-    $('#status-line').textContent = res?.ok ? 'Scanning…' : `Cannot scan this page: ${res?.error || 'unknown error'}`;
+    $('#status-line').textContent = res?.ok ? 'Checking…' : `This page cannot be checked: ${res?.error || 'unknown error'}`;
     setTimeout(refresh, 900);
     setTimeout(refresh, 2500);
   });
@@ -124,13 +121,14 @@ async function init() {
     if (page?.flagged && ['high', 'critical'].includes(page.level)
       && !confirm(`This page was flagged as ${page.level} risk.\n\nTrust ${hostname} anyway? Link Shield will stop warning about it.`)) return;
     const res = await send(MSG.TRUST_SITE, { hostname });
-    $('#status-line').textContent = res?.ok ? `${res.domain} added to your whitelist.` : (res?.error || 'Could not update the whitelist.');
+    $('#status-line').textContent = res?.ok ? `You now trust ${res.domain}.` : (res?.error || 'Could not save that.');
     setTimeout(refresh, 600);
   });
   $('#btn-report').addEventListener('click', async () => {
-    if (!confirm(`Add ${hostname} to your threat list?`)) return;
+    if (!confirm(`Block ${hostname}?\n\nIt goes on your threat list, where you can remove it again.`)) return;
     const res = await send(MSG.REPORT_PAGE, { pageUrl: tab?.url, note: 'Reported from popup' });
-    $('#status-line').textContent = res?.added ? 'Added to your threat list.' : 'Already on your threat list.';
+    $('#status-line').textContent = res?.invalid ? 'This page cannot be blocked.'
+      : `${res?.type === 'domain' ? hostname : 'This page'} is ${res?.added ? 'now' : 'already'} on your threat list.`;
     setTimeout(refresh, 600);
   });
   $('#btn-dashboard').addEventListener('click', () => openExtensionPage('dashboard/dashboard.html'));

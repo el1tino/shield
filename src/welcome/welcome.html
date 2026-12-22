@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Welcome to Link Shield</title>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="welcome.css">
+</head>
+<body>
+  <main class="wrap">
+    <img src="../icons/icon-128.png" alt="" width="72" height="72">
+
+    <section id="step-off">
+      <h1>One step left: turn on protection</h1>
+      <p class="lead">Link Shield warns you about scam links and fake sign-in pages before you type anything into them.</p>
+      <button class="btn primary big" id="btn-turn-on">Turn on protection</button>
+      <p class="small muted">Your browser will ask if Link Shield may read the sites you visit. It needs that to check them. Everything is checked on this computer, and nothing is sent anywhere.</p>
+      <p class="small err" id="error" role="alert" hidden></p>
+      <button class="link" id="btn-later">Not now, I will check pages myself</button>
+    </section>
+
+    <section id="step-on" hidden>
+      <h1>You are protected</h1>
+      <p class="lead">There is nothing more to do. The pages you already have open are being checked too.</p>
+    </section>
+
+    <section id="step-later" hidden>
+      <h1>Protection is off for now</h1>
+      <p class="lead">Click the Link Shield icon in the toolbar to check a page, or to turn on protection later.</p>
+    </section>
+
+    <section class="card guide">
+      <h2>What you will see</h2>
+      <ul>
+        <li><span class="mark link" aria-hidden="true">!</span><div><strong>A red mark next to a link</strong><span>The link looks suspicious. Point at the mark to see why.</span></div></li>
+        <li><span class="mark page" aria-hidden="true">!</span><div><strong>A red bar at the top of a page</strong><span>The page may be a scam. Do not type a password; close it.</span></div></li>
+        <li><span class="mark sound" aria-hidden="true">♪</span><div><strong>A short sound</strong><span>Something dangerous was found or stopped. You can turn it off in Options.</span></div></li>
+      </ul>
+      <p class="small muted">Link Shield can miss new scams and can sometimes be wrong. If a site you know gets a warning, choose "This site is safe".</p>
+    </section>
+  </main>
+  <script src="welcome.js"></script>
+</body>
+</html>

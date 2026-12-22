@@ -45,7 +45,7 @@ async function init() {
     const verdict = await browser.runtime.sendMessage({ type: MSG.RECHECK_URL, url: blocked, origin: 'blocked' }).catch(() => null);
     const entry = verdict?.threatEntry;
     if (entry) {
-      $('#matched').textContent = `${entry.type}: ${entry.value} (source: ${entry.source})`;
+      $('#matched').textContent = entry.value;
       $('#note').textContent = [entry.category, entry.note].filter(Boolean).join(' — ');
     } else {
       $('#matched').textContent = 'This address is not on your threat list (any more).';

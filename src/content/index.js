@@ -2,7 +2,7 @@
  * Link Shield — content script.
  *
  * Responsibilities:
- *  1. Score every <a href> on the page (viewport-first, then idle) and badge
+ *  1. Score every link on the page (viewport-first, then idle) and badge
  *     the flagged ones.
  *  2. Watch for dynamic content (MutationObserver) and SPA navigations.
  *  3. Run page-level analysis (credential forms, inspection blocking, brand
@@ -23,6 +23,27 @@ const LEVEL_ORDER = ['safe', 'suspicious', 'high', 'critical'];
 const IDLE_BATCH = 40;
 const MUTATION_DEBOUNCE_MS = 300;
 const REPORT_DEBOUNCE_MS = 400;
+/** HTML links, SVG links (also the older xlink:href) and image-map areas. */
+const LINK_SELECTOR = 'a[*|href], area[href]';
+
+/** Absolute destination. SVG links expose an SVGAnimatedString instead of a string. */
+function linkHref(a) {
+  if (typeof a.href === 'string') return a.href;
+  try { return new URL(a.href?.baseVal ?? '', document.baseURI).href; } catch { return ''; }
+}
+
+/** A badge is an HTML element after the link; inside an SVG or image map it would not be drawn. */
+const canCarryBadge = (a) => a instanceof HTMLAnchorElement;
+
+/**
+ * Identity of the current page for "is this a new page?" and "did the user
+ * dismiss this warning?". Jumping to a section (#prices) is the same page;
+ * hash routes (#/login) are not.
+ */
+function pageKey(href = location.href) {
+  const i = href.indexOf('#');
+  return i < 0 || /^#!?\//.test(href.slice(i)) ? href : href.slice(0, i);
+}
 
 if (window.__linkShield) {
   window.__linkShield.rescan();
@@ -35,7 +56,7 @@ function start() {
   let context = null;
   let rules = null;
   let pageRegistrable = '';
-  let currentUrl = location.href;
+  let currentPage = pageKey();
 
   const scanned = new WeakMap();     // anchor -> { href, verdict }
   const counted = new WeakSet();     // anchors already counted in "links scanned"
@@ -91,11 +112,16 @@ function start() {
 
   /* -------------------------------------------------------- linking */
 
+  /** False while the user has paused Link Shield on this site. */
+  function active() {
+    return Boolean(rules) && context?.siteEnabled !== false;
+  }
+
   function anchorText(a) {
     let t = (a.textContent || '').replace(/\s+/g, ' ').trim();
     if (!t) {
       const img = a.querySelector('img[alt]');
-      t = (a.getAttribute('aria-label') || a.getAttribute('title') || img?.alt || '').trim();
+      t = (a.getAttribute('aria-label') || a.getAttribute('title') || a.getAttribute('alt') || img?.alt || '').trim();
     }
     return t.slice(0, 200);
   }
@@ -105,8 +131,8 @@ function start() {
   }
 
   function scanAnchor(a) {
-    if (!rules || !a.isConnected) return;
-    const href = a.href;
+    if (!active() || !a.isConnected) return;
+    const href = linkHref(a);
     if (!href || !/^(https?|mailto):/i.test(href)) return;
     const prev = scanned.get(a);
     if (prev && prev.href === href) return;
@@ -120,8 +146,9 @@ function start() {
       verdictCache.set(cacheKey, verdict);
     }
     // Same-site links: heuristics are about *outbound* destinations; the page
-    // itself is judged by the page-level analysis. Threat-list hits still count.
-    if (verdict.source === 'heuristic' && verdict.registrable === pageRegistrable) {
+    // itself is judged by the page-level analysis. Threat-list hits still count,
+    // and so does a link that uses this site's own redirector to leave it.
+    if (verdict.source === 'heuristic' && verdict.registrable === pageRegistrable && !verdict.redirectTarget) {
       verdict = { ...verdict, score: 0, level: 'safe', reasons: [], source: 'clean' };
     }
     scanned.set(a, { href, verdict });
@@ -129,7 +156,7 @@ function start() {
     if (!counted.has(a)) { counted.add(a); scannedTotal += 1; scannedSinceReport += 1; }
 
     if (isFlagged(verdict)) {
-      if (context.settings.showBadges !== false) ui.addBadge(a, verdict); else { a.dataset.linkShield = verdict.level; a.dataset.linkShieldSource = verdict.source; }
+      if (context.settings.showBadges !== false && canCarryBadge(a)) ui.addBadge(a, verdict); else { a.dataset.linkShield = verdict.level; a.dataset.linkShieldSource = verdict.source; }
       if (!flaggedByHref.has(href)) {
         const entry = { ...verdict, text };
         flaggedByHref.set(href, entry);
@@ -141,8 +168,9 @@ function start() {
   }
 
   function enqueue(anchors) {
+    if (!active()) return;
     for (const a of anchors) {
-      if (scanned.has(a) && scanned.get(a).href === a.href) continue;
+      if (scanned.has(a) && scanned.get(a).href === linkHref(a)) continue;
       queue.add(a);
       if (io) io.observe(a);
     }
@@ -170,8 +198,8 @@ function start() {
 
   function collectAnchors(root) {
     if (!root || root.nodeType !== 1) return [];
-    const out = root.matches?.('a[href]') ? [root] : [];
-    if (root.querySelectorAll) out.push(...root.querySelectorAll('a[href]'));
+    const out = root.matches?.(LINK_SELECTOR) ? [root] : [];
+    if (root.querySelectorAll) out.push(...root.querySelectorAll(LINK_SELECTOR));
     return out;
   }
 
@@ -182,15 +210,17 @@ function start() {
   /* ---------------------------------------------------------- page */
 
   function analysePage() {
-    if (!rules) return;
+    if (!active()) return;
     const snapshot = buildSnapshot(document);
     const verdict = scorePage(snapshot, rules);
     const changed = !pageVerdict || pageVerdict.score !== verdict.score || pageVerdict.href !== verdict.href;
     pageVerdict = verdict;
     if (changed && verdict.flagged && !pageReported) { pageReported = true; pageNewForReport = true; }
-    if (verdict.flagged && context.settings.showPageBanner !== false && bannerDismissedFor !== location.href) {
+    if (verdict.flagged && context.settings.showPageBanner !== false && bannerDismissedFor !== pageKey()) {
       ui.showBanner(verdict, {
-        onDismiss: () => { bannerDismissedFor = location.href; },
+        onDismiss: () => { bannerDismissedFor = pageKey(); },
+        // Not offered for sites on the threat list: those are the user's own decision to block.
+        onTrust: verdict.source === 'threat-list' ? null : () => browser.runtime.sendMessage({ type: MSG.TRUST_PAGE }).catch(() => null),
         onReport: async () => {
           await browser.runtime.sendMessage({ type: MSG.REPORT_PAGE, note: 'Reported from page banner' }).catch(() => {});
         },
@@ -211,15 +241,15 @@ function start() {
 
   function scheduleReport() {
     if (reportTimer) return;
-    reportTimer = setTimeout(sendReport, REPORT_DEBOUNCE_MS);
+    reportTimer = setTimeout(() => sendReport(), REPORT_DEBOUNCE_MS);
   }
 
-  async function sendReport() {
+  async function sendReport({ force = false } = {}) {
     reportTimer = null;
     if (!context) return;
     const delta = { scanned: scannedSinceReport, newFlagged: pendingNewFlagged, pageNew: pageNewForReport };
     scannedSinceReport = 0; pendingNewFlagged = []; pageNewForReport = false;
-    if (!delta.scanned && !delta.newFlagged.length && !delta.pageNew && !flaggedByHref.size && !pageVerdict?.flagged) return;
+    if (!force && !delta.scanned && !delta.newFlagged.length && !delta.pageNew && !flaggedByHref.size && !pageVerdict?.flagged) return;
     try {
       await browser.runtime.sendMessage({
         type: MSG.SCAN_RESULT,
@@ -237,7 +267,8 @@ function start() {
   /* -------------------------------------------------- navigation */
 
   function resetForNavigation() {
-    currentUrl = location.href;
+    currentPage = pageKey();
+    if (!active()) return;
     flaggedByHref.clear();
     reportedHrefs.clear();
     pageVerdict = null; pageReported = false;
@@ -245,7 +276,7 @@ function start() {
     ui.hideBanner();
     ui.closeOverlay();
     // Anchors keep their verdicts (same href => same verdict) but must be re-reported.
-    for (const a of document.querySelectorAll('a[href]')) {
+    for (const a of document.querySelectorAll(LINK_SELECTOR)) {
       const s = scanned.get(a);
       if (s && isFlagged(s.verdict) && !flaggedByHref.has(s.href)) {
         const entry = { ...s.verdict, text: anchorText(a) };
@@ -259,7 +290,7 @@ function start() {
   }
 
   function checkNavigation() {
-    if (location.href !== currentUrl) resetForNavigation();
+    if (pageKey() !== currentPage) resetForNavigation();
   }
 
   /* ----------------------------------------------------- observers */
@@ -273,7 +304,8 @@ function start() {
       const anchors = [];
       let formsChanged = false;
       for (const r of pendingRecords.splice(0)) {
-        if (r.type === 'attributes') { anchors.push(r.target); continue; }
+        // Other elements carry href too (<link>, SVG <use>).
+        if (r.type === 'attributes') { if (r.target.matches(LINK_SELECTOR)) anchors.push(r.target); continue; }
         for (const n of r.addedNodes) {
           anchors.push(...collectAnchors(n));
           if (n.nodeType === 1 && (n.matches?.('form, input, iframe') || n.querySelector?.('form, input[type="password"]'))) formsChanged = true;
@@ -289,17 +321,17 @@ function start() {
   /* --------------------------------------------------- click guard */
 
   function onClick(e) {
-    if (!context || !rules || context.siteEnabled === false) return;
+    if (!active()) return;
     if (context.settings.showInterstitial === false) return;
     // Primary click, or middle-click via auxclick. Right-click must stay free
     // so the user can reach "Check this link with Link Shield".
     if (e.type === 'click' && e.button !== 0) return;
     if (e.type === 'auxclick' && e.button !== 1) return;
     // composedPath() also finds anchors inside open shadow roots of web components.
-    const a = e.composedPath().find((n) => n instanceof Element && n.matches('a[href]'))
-      || e.target?.closest?.('a[href]');
+    const a = e.composedPath().find((n) => n instanceof Element && n.matches(LINK_SELECTOR))
+      || e.target?.closest?.(LINK_SELECTOR);
     if (!a) return;
-    const href = a.href;
+    const href = linkHref(a);
     if (allowedOnce.has(href)) return;
     let s = scanned.get(a);
     if (!s || s.href !== href) { scanAnchor(a); s = scanned.get(a); }
@@ -310,10 +342,13 @@ function start() {
     if (!blocking) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    const newTab = e.type === 'auxclick' || e.ctrlKey || e.metaKey || a.target === '_blank';
+    const newTab = e.type === 'auxclick' || e.ctrlKey || e.metaKey || a.getAttribute('target') === '_blank';
     ui.showInterstitial(v, {
-      onProceed: () => {
+      onProceed: async () => {
         allowedOnce.add(href);
+        // The browser blocks listed sites itself; without this the user would
+        // say "proceed" here and land on a second warning.
+        if (v.source === 'threat-list') await browser.runtime.sendMessage({ type: MSG.ALLOW_BLOCKED_ONCE, url: v.redirectTarget || href }).catch(() => {});
         if (newTab) window.open(href, '_blank', 'noopener');
         else location.href = href;
       },
@@ -330,6 +365,11 @@ function start() {
       ui.showLinkResult(msg.verdict);
       return Promise.resolve({ ok: true });
     }
+    if (msg.type === MSG.REPORT_STATE) {
+      checkNavigation();
+      if (rules) sendReport({ force: true });
+      return Promise.resolve({ ok: true });
+    }
     if (msg.type === MSG.CONTEXT_CHANGED) {
       rescan();
       return Promise.resolve({ ok: true });
@@ -342,12 +382,13 @@ function start() {
   async function rescan() {
     await loadContext();
     // Clear previous verdicts so changed settings/lists are applied.
-    for (const a of document.querySelectorAll('a[href]')) { scanned.delete(a); ui.removeBadge(a); }
+    for (const a of document.querySelectorAll(LINK_SELECTOR)) { scanned.delete(a); ui.removeBadge(a); }
     flaggedByHref.clear();
     pageVerdict = null;
-    if (context.siteEnabled === false) {
+    if (!active()) {
+      queue.clear();
       ui.hideBanner();
-      scheduleReport();
+      sendReport({ force: true }); // tells the popup and badge that this site is paused
       return;
     }
     analysePage();
@@ -356,12 +397,12 @@ function start() {
 
   async function boot() {
     await loadContext();
-    if (context.siteEnabled === false) { scheduleReport(); return; }
+    if (!active()) { sendReport({ force: true }); return; }
     analysePage();
     fullScan();
   }
 
-  mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
+  mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] }); // local name: also matches xlink:href
   // Capture on window, the earliest point a content script can see a click.
   window.addEventListener('click', onClick, true);
   window.addEventListener('auxclick', onClick, true);

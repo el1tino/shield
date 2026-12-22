@@ -9,7 +9,7 @@
  */
 import browser from 'webextension-polyfill';
 import { DEFAULT_SUSPICIOUS_TLDS, DEFAULT_SHORTENERS } from '../engine/constants.js';
-import { HISTORY_CAP, mergeHistory, createSerialQueue, normalizeWhitelistEntry } from './historyModel.js';
+import { HISTORY_CAP, mergeHistory, createSerialQueue, normalizeWhitelistEntry, dayKey } from './historyModel.js';
 import { sanitizeSettings } from './settingsModel.js';
 
 export const KEYS = {
@@ -23,7 +23,7 @@ export const KEYS = {
   TEMP_ALLOW: 'tempAllow',           // { [domain]: expiresAt }
 };
 
-export { HISTORY_CAP };
+export { HISTORY_CAP, dayKey };
 export const DAILY_RETENTION_DAYS = 90;
 
 /** Every read-modify-write below goes through this queue (see historyModel.js). */
@@ -72,7 +72,14 @@ export function setSettings(patch) {
 }
 
 export const getWhitelist = () => get(KEYS.WHITELIST, []);
-export const setWhitelist = (list) => set(KEYS.WHITELIST, [...new Set(list.map(normalizeWhitelistEntry).filter(Boolean))]);
+/** Read-modify-write the whitelist atomically, so trusting two sites at once keeps both. */
+export function updateWhitelist(fn) {
+  return serial(async () => {
+    const next = [...new Set((await fn(await getWhitelist())).map(normalizeWhitelistEntry).filter(Boolean))];
+    await set(KEYS.WHITELIST, next);
+    return next;
+  });
+}
 
 /**
  * Read-modify-write the threat list atomically.
@@ -92,10 +99,10 @@ export const getThreatSources = () => get(KEYS.THREAT_SOURCES, {});
 export const setThreatSources = (s) => set(KEYS.THREAT_SOURCES, s);
 
 export const getSiteDisabled = () => get(KEYS.SITE_DISABLED, []);
-export const setSiteDisabled = (list) => set(KEYS.SITE_DISABLED, list);
+export const updateSiteDisabled = (fn) => serial(async () => set(KEYS.SITE_DISABLED, fn(await getSiteDisabled())));
 
 export const getTempAllow = () => get(KEYS.TEMP_ALLOW, {});
-export const setTempAllow = (map) => set(KEYS.TEMP_ALLOW, map);
+export const updateTempAllow = (fn) => serial(async () => set(KEYS.TEMP_ALLOW, fn(await getTempAllow())));
 
 /* ----------------------------------------------------------- history */
 
@@ -125,10 +132,6 @@ export function updateHistoryWhere(pred, patch) {
 }
 
 /* ------------------------------------------------------------- daily */
-
-export function dayKey(ts = Date.now()) {
-  return new Date(ts).toISOString().slice(0, 10);
-}
 
 /** Daily aggregates survive history rotation so trend charts stay accurate. */
 export function bumpDaily(counts) {

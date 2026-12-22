@@ -1,0 +1,19 @@
+.wrap { max-width: 560px; margin: 0 auto; padding: 56px 20px 48px; text-align: center; }
+.wrap > img { margin-bottom: 12px; }
+h1 { font-size: 28px; }
+.lead { font-size: 16px; color: var(--ls-text-2); margin: 0 0 22px; }
+.btn.big { font-size: 17px; padding: 13px 26px; border-radius: 10px; margin-bottom: 14px; }
+.small { font-size: 13px; }
+.err { color: var(--ls-high); }
+button.link { border: 0; background: none; padding: 6px; color: var(--ls-text-3); text-decoration: underline; cursor: pointer; font-size: 13px; }
+button.link:hover { color: var(--ls-text); }
+.guide { margin-top: 32px; padding: 20px 22px; text-align: left; }
+.guide ul { list-style: none; margin: 12px 0 14px; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.guide li { display: flex; gap: 14px; align-items: flex-start; }
+.guide li strong { display: block; font-size: 14.5px; }
+.guide li div span { color: var(--ls-text-2); }
+.guide p { margin: 0; }
+.mark { flex: 0 0 36px; height: 24px; margin-top: 2px; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 13px; }
+.mark.link { flex-basis: 24px; margin: 2px 6px 0; border-radius: 50%; background: #dc2626; }
+.mark.page { border-radius: 5px; background: #7f1d1d; }
+.mark.sound { border-radius: 5px; background: var(--ls-text-3); }

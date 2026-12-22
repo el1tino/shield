@@ -23,8 +23,9 @@ No accounts. No cloud lookups. No telemetry. One Manifest V3 codebase for Chrome
 | ![Popup light](docs/screenshots/popup-light.png) | ![Popup dark](docs/screenshots/popup-dark.png) |
 
 <details>
-<summary>More screenshots: dashboard (light / dark), threat list, options</summary>
+<summary>More screenshots: first run, dashboard (light / dark), threat list, options</summary>
 
+![First run: one button turns protection on](docs/screenshots/welcome.png)
 ![Dashboard light](docs/screenshots/dashboard-light.png)
 ![Dashboard dark](docs/screenshots/dashboard-dark.png)
 ![Threat list](docs/screenshots/threat-list.png)
@@ -66,14 +67,15 @@ Link Shield takes the opposite approach. It applies the same **URL-structure and
 
 - **Per-link risk score (0–100)** for every `<a href>` on a page: typosquatting, punycode/homograph domains, IP-literal URLs, high-abuse TLDs, URL shorteners, `@`-tricks, subdomain stuffing, anchor-text/href mismatch, brand-keyword mismatch.
 - **Page-level analysis** that catches the phishing page *itself*: password forms posting cross-origin or over plain HTTP, right-click/DevTools blocking, and brand impersonation (page branded as PayPal/Microsoft/… on an unrelated domain).
-- **In-page UI**: colour-coded badges with tooltips (showing the decoded Unicode host next to the real punycode host), a full-page click-through interstitial for high-risk links, and a page banner when the page is the threat.
+- **In-page UI**: colour-coded badges with tooltips (showing the decoded Unicode host next to the real punycode host), a full-page click-through interstitial for high-risk links (including SVG links and image maps), and a page banner when the page is the threat. The banner says in one sentence what is wrong ("This page may be pretending to be PayPal"); the technical evidence and score sit behind "Why?".
+- **Made for non-experts too**: a first-run page with one "Turn on protection" button, plain-language warnings, a "This site is safe" button for false alarms (with a second, explained step), and an Options page that keeps thresholds and rule lists under "Advanced settings".
 - **Custom threat list**: manual entries, bulk import (text/CSV/JSON/hosts-file, deduplicated), export, per-source clearing, and optional opt-in remote feed updates. Domain entries are enforced with `declarativeNetRequest`, so typed-in URLs and redirect chains hit a local warning page before anything loads.
 - **Alert sound**: a short tone synthesised with Web Audio (no audio file) when a page is phishing, you click a dangerous link, or the threat list blocks a site; high and critical only by default, rate-limited, never for plain link badges, with on/off, level and volume in Options.
 - **Context menu**: "Check this link with Link Shield" and "Report this page as phishing".
-- **Popup, statistics dashboard, options page** — light and dark mode, dependency-free SVG charts, searchable/sortable history with inline whitelist / add-to-threat-list / re-check actions.
+- **Popup, statistics dashboard, options page** — light and dark mode, dependency-free SVG charts, searchable/sortable history with inline trust / block / re-check actions.
 - **Performance-aware scanning**: viewport-first via `IntersectionObserver`, the rest during idle time, dynamic content via a debounced `MutationObserver`, SPA navigations detected and re-analysed.
 - **Restart-safe background worker**: no state lives only in memory, so MV3 service-worker termination is a non-event.
-- **Minimal permissions by default**: `activeTab` + `scripting`; broad host access is optional and requested only when the user turns on always-on protection.
+- **Minimal permissions by default**: `activeTab` + `scripting`; broad host access is optional and requested only when the user turns on automatic protection.
 
 ## Architecture
 
@@ -120,7 +122,8 @@ Link Shield takes the opposite approach. It applies the same **URL-structure and
 | Popup | `src/popup/*` | Current tab: flagged links, page verdict, per-site toggle, "always-on" opt-in, links to the other pages. |
 | Dashboard | `src/dashboard/*` | Stat tiles, trend/breakdown charts (hand-rolled SVG), top domains, history table with actions. |
 | Threat list | `src/threatlist/*` | Add / import / export / remote feed / per-source management. |
-| Options | `src/options/*` | Sensitivity, UI toggles, whitelist, heuristic lists, permissions, history export/clear. |
+| Options | `src/options/*` | Protection on/off, warning toggles, sound, trusted sites, history; sensitivity, levels, rule lists and export under "Advanced settings". |
+| Welcome page | `src/welcome/*` | Opened once on install; asks for host access with one button and shows what warnings look like. |
 | Warning page | `src/warning/*` | Target of the DNR redirect; shows the matched indicator, "go back" or a 15-minute temporary allow. |
 
 ## Detection methodology
@@ -147,7 +150,7 @@ Every heuristic is a small pure function in `src/engine/heuristics.js` (per link
 | **Plain HTTP + credential keywords** | 10 | A login-related URL without TLS. |
 | **Non-standard port** | 10 | Ad-hoc attacker infrastructure. |
 
-Same-site links (same registrable domain as the page) skip the heuristics and only get threat-list/whitelist checks — an internal link on a `.xyz` site is not evidence of anything; the page-level analysis judges the site itself.
+Same-site links (same registrable domain as the page) skip the heuristics and only get threat-list/whitelist checks, unless they use the site's own redirector to leave it (`l.facebook.com/l.php?u=…` on facebook.com), in which case the destination is judged — an internal link on a `.xyz` site is not evidence of anything; the page-level analysis judges the site itself.
 
 ### Page-level signals
 
@@ -159,7 +162,7 @@ These run once per page (and again on SPA navigation or when forms are added), a
 | **Password field over plain HTTP** | 40 | Credentials in the clear, on the page or the form target. |
 | **Right-click disabled** | 15 | Phishing kits routinely cancel `contextmenu` to stop "View source"/"Inspect". Detected by dispatching a *cancelable synthetic* event and reading `defaultPrevented` — the page's handler runs, the browser's default action does not, so the user sees nothing. |
 | **Keyboard shortcuts blocked** (F12, Ctrl+U, Ctrl+Shift+I) | 10 | Same trick, same detection. Skipped while an editable element has focus. |
-| **Brand impersonation** | 45 (+20 with a password form) | Strongest evidence: the page loads the brand's own sign-in assets (Microsoft's `aadcdn.msftauth.net` / `msauth.net` CDNs) from a domain the brand does not own: a copied kit or a reverse proxy relaying the real page, even when no meta tag names Microsoft and credentials leave over a WebSocket instead of a form. Strong evidence: the page's *identity* fields (`og:site_name`, `application-name`, `apple-mobile-web-app-title`, the `alt` of an image that looks like a logo) name a brand that does not own the domain. Weak evidence (title, headings, lead-image `alt`) is what news articles and reviews also contain, so it only counts when the page collects a password. |
+| **Brand impersonation** | 45 (+20 with a password form) | Strongest evidence: the page loads the brand's own sign-in assets (Microsoft's `aadcdn.msftauth.net` / `msauth.net` CDNs) from a domain the brand does not own: a copied kit or a reverse proxy relaying the real page, even when no meta tag names Microsoft and credentials leave over a WebSocket instead of a form. Strong evidence: the page's *identity* fields (`og:site_name`, `application-name`, `apple-mobile-web-app-title`, the `alt` of the page's own logo) name a brand that does not own the domain. Other companies' logos are not identity: images inside buttons, footers, labels and payment or social rows, images that link deeper than a home page, images after the password field, and logos of several unrelated companies are ignored, so "Sign in with Google", a Facebook icon or a PayPal checkout logo does not make a shop look like a fake. Brand names that are also words (Apple, Zoom, Chase) only count when nothing else is in the phrase. Weak evidence (title, headings, lead-image `alt`) is what news articles and reviews also contain, so it only counts when the page collects a password. |
 | **Page URL heuristics** | as above | The page's own URL goes through the per-link heuristics, so `paypa1-login.top` is flagged before any form is even rendered; +20 if it also has a password field. |
 
 The page banner appears at **high** by default (configurable); individual signals below that threshold still show in the popup.
@@ -187,6 +190,7 @@ The UI distinguishes three kinds of finding everywhere they appear (badge, popup
 ### Known limitations and false-positive controls
 
 - Heuristics see URL *structure*, not content or reputation. A phishing page on a clean-looking domain with a same-origin form will not be caught by the URL layer; the page-level layer (brand impersonation, inspection blocking) is there for that case, but a careful kit can avoid those tells.
+- A page that shows several companies' logos and asks for a password ("choose your e-mail provider") is not treated as impersonation on that evidence alone, because ordinary sign-in pages look the same.
 - The brand list is finite (~55 brands, biased towards global services plus Nordic banks/agencies). Add local brands in `constants.js`.
 - Short brand tokens (`ups`, `dhl`, `irs`) only match as whole labels, never by edit distance — so `cups.com` is fine but `ups-tracking.com` is flagged.
 - Brands hosted on shared platforms (`github.io`, `netlify.app`, `web.app`, `pages.dev`, …) are reported by exact URL rather than by domain, so one bad page cannot get a whole platform blocked.
@@ -203,7 +207,7 @@ The UI distinguishes three kinds of finding everywhere they appear (badge, popup
 - **Entry shape**: `{ id, type: 'url'|'domain'|'email', value, category, note, source, addedAt }`. `source` is `manual`, `import` or `remote:<id>`, so an entire import or feed can be cleared without touching hand-added entries.
 - **Input formats** (add form, paste box, `.txt/.csv/.json` upload, remote feed): newline lists (optionally `value,category,note`), CSV with a header, JSON arrays or Link Shield's own export, and hosts-file syntax (`0.0.0.0 evil.example`). Everything is classified automatically (`@domain` → sender domain, bare host → domain, host+path → exact URL) and deduplicated on `(type, value)`.
 - **Matching**: URL entries match the normalised URL exactly (case, fragment and trailing slash ignored). Domain entries match the host and any subdomain. E-mail entries match `mailto:` links by address or sender domain.
-- **Network-level enforcement**: every domain entry becomes a `declarativeNetRequest` dynamic rule for `main_frame` navigations. With host access granted the rule *redirects* to `warning/warning.html#u=<original url>` (a regex rule with `\0` substitution for the first 900 domains, `urlFilter` + `extensionPath` beyond that, capped at 4 500 rules to stay inside Chrome's safe budget). Without host access, redirects are not permitted, so the rule degrades to a plain *block*. The warning page offers "go back" or a 15-minute temporary allow (a higher-priority `allow` rule that expires via an alarm). Whitelisted domains are never turned into rules.
+- **Network-level enforcement**: all domain entries go into one `declarativeNetRequest` dynamic rule for `main_frame` navigations (`requestDomains`), so there is no per-domain rule budget to run out of. Because the browser matches the request's *host*, `https://paypal.com@evil.com/` and `https://evil.com./` are blocked like `https://evil.com/`. With host access granted the rule *redirects* to `warning/warning.html#u=<original url>`. Without host access, redirects are not permitted, so the rule degrades to a plain *block*. The warning page offers "go back" or a 15-minute temporary allow (a higher-priority `allow` rule that expires via an alarm). Whitelisted domains are left out of the rule, and a trusted subdomain of a blocked domain is an explicit exception. A remote feed cannot block a well-known brand or a whole shared suffix (`co.uk`, `vercel.app`).
 - **Remote feed** (off by default): a single user-supplied URL fetched with `credentials: 'omit'`, a 30-second timeout and a 5 MB cap, on an `alarms` schedule (default 24 h) or via "Check now". Entries from a feed replace only that feed's previous entries; manual/import duplicates win. Host permission is requested for the feed's origin only (not `<all_urls>`), and a feed cannot add a domain entry for a known brand domain (`paypal.com`, `google.com`, …), so a poisoned feed cannot redirect the user's bank to a warning page; the number of dropped entries is shown. The page shows last-updated time, entry count, source URL and the last error.
 
 **Privacy trade-off.** Enabling the remote feed means one origin (chosen by you) learns your IP and the extension's `User-Agent` on every fetch — nothing else, no browsing data. That is why the feature is explicit, opt-in and confined to one file, and why the core engine never makes a network request.
@@ -223,7 +227,7 @@ All data lives in `browser.storage.local` (per-tab state in `storage.session` wh
 
 Clean scans are **counted** in `dailyStats` but never **stored**: the history is a log of findings, not a browsing log. That keeps storage bounded on link-heavy pages and means the extension does not accumulate a record of ordinary browsing.
 
-The dashboard renders stat tiles, a 7/30-day trend line (scans vs flags, from `dailyStats` so rotation does not distort it), a "what triggers most often" bar chart, top flagged domains, the sites where risky links appeared (which inbox or forum keeps serving them), and a searchable/filterable/sortable history table with inline **Whitelist**, **+ Threat list** and **Re-check** actions. Charts are ~150 lines of hand-written SVG; there is no charting library and no framework anywhere in the extension.
+The dashboard renders stat tiles, a 7/30-day trend line (scans vs flags, from `dailyStats` so rotation does not distort it), a "what triggers most often" bar chart, top flagged domains, the sites where risky links appeared (which inbox or forum keeps serving them), and a searchable/filterable/sortable history table with inline **Trust**, **Block** and **Re-check** actions. Charts are ~150 lines of hand-written SVG; there is no charting library and no framework anywhere in the extension.
 
 ## Permissions model
 
@@ -237,7 +241,7 @@ The dashboard renders stat tiles, a 7/30-day trend line (scans vs flags, from `d
 | `offscreen` (Chrome only) | a hidden page that plays the alert tone; it can only play audio and is closed by Chrome when idle. No install warning. |
 | `<all_urls>` (**optional**) | always-on scanning of every page + redirect (rather than block) to the warning page |
 
-The extension therefore installs with **no host permissions**. The popup and options page explain the two modes and let the user grant `<all_urls>` from a click; the background then registers the content script dynamically (`scripting.registerContentScripts`) and rebuilds the DNR rules. Revoking the permission reverses both. This is deliberate: security-category extensions get extra scrutiny from the Chrome Web Store and AMO, and "read and change all your data on all websites" at install time is exactly the prompt a cautious user should refuse.
+The extension therefore installs with **no host permissions**. A first-run page (and the popup and options page) explains this and lets the user grant `<all_urls>` from a click; the background then registers the content script dynamically (`scripting.registerContentScripts`), scans the tabs that are already open and rebuilds the DNR rule. Revoking the permission reverses both. This is deliberate: security-category extensions get extra scrutiny from the Chrome Web Store and AMO, and "read and change all your data on all websites" at install time is exactly the prompt a cautious user should refuse.
 
 ## Threat model & hardening
 
@@ -247,7 +251,7 @@ A security extension runs inside the very pages it distrusts, so the hostile pag
 | --- | --- | --- |
 | In-page UI (badges, banner, interstitial) | Script on the page removes the banner, clicks "Proceed anyway" or "Dismiss" for the user, or restyles the warning | UI lives in a **closed** shadow root (open only in the e2e build, where tests need to reach it); every button handler requires `event.isTrusted`; a `MutationObserver` re-attaches the host element if the page removes it. |
 | Interstitial click guard | Page fires synthetic clicks, or the user's right-click / middle-click opens the interstitial by mistake | Only trusted primary-button clicks are intercepted, read via `composedPath()` from a window-level capture listener. |
-| Messages from content scripts | A compromised renderer (or a bug) sends privileged messages: edit the whitelist, add threat entries, allow a blocked URL | The background router accepts privileged messages **only from extension pages**; content scripts get a short allowlist (`GET_CONTEXT`, `SCAN_RESULT`, `INTERSTITIAL_SHOWN`, `REPORT_PAGE`), and a report uses the sender's tab URL, never one the message supplies. |
+| Messages from content scripts | A compromised renderer (or a bug) sends privileged messages: edit the whitelist, add threat entries, allow a blocked URL | The background router accepts privileged messages **only from extension pages**; content scripts get a short allowlist (`GET_CONTEXT`, `SCAN_RESULT`, `INTERSTITIAL_SHOWN`, `REPORT_PAGE`, `TRUST_PAGE`, `ALLOW_BLOCKED_ONCE`). Reporting and trusting use the sender's tab URL, never one the message supplies, so a compromised renderer could at most silence warnings about its own site; a site on the threat list cannot be trusted this way. A temporary allow is only created for an address that really is on the threat list. |
 | Warning page | Crafted `warning.html#u=…` links used to whitelist arbitrary URLs, open `javascript:` URLs, or embed the page in a frame and clickjack "Proceed" | Only `http(s)` URLs are accepted; a temporary allow is created only if the host actually matches a threat-list domain entry; "Proceed" requires a trusted click; the page refuses to render inside a frame. |
 | Remote feed | Feed operator (or someone who took over its domain) lists `paypal.com` to send users' real bank traffic to the warning page | Domain entries for known brand domains are dropped and counted; fetch has a timeout and size cap; host permission is per-origin; an `http:` feed URL gets a warning. |
 | Shared storage | Two quick events race a read-modify-write and lose data | All storage writes that read first go through a serial queue. |
@@ -286,7 +290,7 @@ npm run build          # -> dist/chrome and dist/firefox
 1. Open `chrome://extensions` (Edge: `edge://extensions`).
 2. Turn on **Developer mode** (top right).
 3. Click **Load unpacked** and select the `dist/chrome` folder.
-4. Pin the shield icon. Click it → **Enable always-on protection** if you want every page scanned automatically; otherwise use **Scan this page** or the context menu on demand.
+4. Pin the shield icon. The welcome page opens by itself: press **Turn on protection** to have every page checked automatically, or skip it and use **Check this page** in the popup or the context menu.
 
 ### Firefox (temporary add-on)
 
@@ -318,8 +322,8 @@ Node 20+ is required. Set `CHROMIUM_PATH=/path/to/chrome` to run the Playwright-
 
 ## Testing & CI
 
-- **Unit (Jest, 298 tests)** — `tests/unit/`. One `describe` per heuristic exercising its check function in isolation; page-signal tests against literal `PageSnapshot` fixtures; threat-list parsing/matching/export round-trips; scoring precedence, sensitivity thresholds and clamping; a **known-phishy** fixture set that must reach a minimum level and a **known-safe** set (real login pages, news links, brand mentions in headlines) that must stay `safe`; a `regressions` file pinning every false positive found in review (`phase.com`, `apple.stackexchange.com`, `Node.js` link text, router admin pages, …); and a **dictionary sweep** that runs ~275 000 English words through the typosquat check. Coverage thresholds (90% statements/functions/lines, 80% branches) are enforced.
-- **End-to-end (Playwright)** — `tests/e2e/`. Loads the built extension into a persistent Chromium context and serves fixture pages under `*.test` hostnames (mapped to localhost with `--host-resolver-rules` so the engine sees realistic domains). Asserts: no badges/banner on a clean page; badges, data attributes, the decoded-homograph tooltip and the interstitial on a typosquat page (including a link inserted after load); the critical banner with the right reasons on a fake credential form; a threat-list entry added through the real UI redirecting a navigation to the warning page and flagging links; the dashboard reflecting all of it. A separate `hardening.spec.js` plays the hostile page: right-clicks, script-triggered clicks on links and on "Proceed", deleting the banner, crafted warning-page URLs (asserting no `allow` rule is created) and framing the warning page. `aitm.spec.js` covers Microsoft 365 adversary-in-the-middle kits: a sign-in link that bounces to an outside site is flagged while a Teams invite is not, and a cloned sign-in page that loads Microsoft's assets and adds its password field after load gets the banner. `alerts.spec.js` checks that a phishing page plays exactly one tone through the offscreen document, that a reload does not repeat it, and that the Options switch silences it. The e2e build (`--variant=e2e`) pre-grants `<all_urls>` because Playwright cannot click a permission prompt; the code path is identical to a user enabling always-on mode.
+- **Unit (Jest, 337 tests)** — `tests/unit/`. One `describe` per heuristic exercising its check function in isolation; page-signal tests against literal `PageSnapshot` fixtures; threat-list parsing/matching/export round-trips; scoring precedence, sensitivity thresholds and clamping; a **known-phishy** fixture set that must reach a minimum level and a **known-safe** set (real login pages, news links, brand mentions in headlines) that must stay `safe`; `regressions` and `falseAlarms` files pinning every false positive found in review (`phase.com`, `apple.stackexchange.com`, `Node.js` link text, router admin pages, …); and a **dictionary sweep** that runs ~275 000 English words through the typosquat check. Coverage thresholds (90% statements/functions/lines, 80% branches) are enforced.
+- **End-to-end (Playwright)** — `tests/e2e/`. Loads the built extension into a persistent Chromium context and serves fixture pages under `*.test` hostnames (mapped to localhost with `--host-resolver-rules` so the engine sees realistic domains). Asserts: no badges/banner on a clean page; badges, data attributes, the decoded-homograph tooltip and the interstitial on a typosquat page (including a link inserted after load); the critical banner with the right reasons on a fake credential form; a threat-list entry added through the real UI redirecting a navigation to the warning page and flagging links; the dashboard reflecting all of it. A separate `hardening.spec.js` plays the hostile page: right-clicks, script-triggered clicks on links and on "Proceed", deleting the banner, crafted warning-page URLs (asserting no `allow` rule is created) and framing the warning page. `aitm.spec.js` covers Microsoft 365 adversary-in-the-middle kits: a sign-in link that bounces to an outside site is flagged while a Teams invite is not, and a cloned sign-in page that loads Microsoft's assets and adds its password field after load gets the banner. `alerts.spec.js` checks that a phishing page plays exactly one tone through the offscreen document, that a reload does not repeat it, and that the Options switch silences it. `behaviour.spec.js` covers what only shows in a real browser: seven ordinary sign-in pages that must stay quiet and five fakes that must not, paused and dismissed pages, SVG and image-map links, blocked sites reached through `user@` or a trailing dot, "Proceed anyway", findings surviving the back/forward cache, trusting a site, and the first-run page. The e2e build (`--variant=e2e`) pre-grants `<all_urls>` because Playwright cannot click a permission prompt; the code path is identical to a user enabling always-on mode.
 - **CI (GitHub Actions)** — `.github/workflows/ci.yml` runs ESLint → build both targets → bundle verification → `web-ext lint` → Jest with coverage → `npm audit` → Playwright → packaged zips on every push and PR, with read-only `contents` permission, no persisted checkout credentials, and cancellation of superseded runs. The zips are uploaded as an artifact, and the Playwright report on failure. Dependabot keeps npm packages and Actions up to date weekly.
 
 ## Project layout
@@ -329,7 +333,7 @@ src/
   engine/          pure scoring engine (constants, url, heuristics, pageSignals, threatlist, score)
   background/      service worker: index (router), dnr, remoteList, contentScripts
   content/         content script: index (scanner), snapshot (DOM → PageSnapshot), ui (shadow-DOM overlay), content.css
-  popup/ dashboard/ options/ threatlist/ warning/   extension pages (html + css + js each)
+  popup/ dashboard/ options/ threatlist/ warning/ welcome/   extension pages (html + css + js each)
   shared/          messages, storage, historyModel / settingsModel / alertPolicy (pure, tested), alertTone (Web Audio), util, theme.css (design tokens)
   offscreen/       Chrome-only hidden page that plays the alert tone
   manifests/       base.json + chrome.json + firefox.json overlays

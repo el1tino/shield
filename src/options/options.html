@@ -18,50 +18,21 @@
 
   <main class="container">
     <section class="card">
-      <h2>Detection</h2>
-      <p class="small muted">How strict scoring is, and how Link Shield warns you.</p>
-      <label class="field">
-        <span>Sensitivity</span>
-        <select id="sensitivity">
-          <option value="low">Low — only flag strong signals (fewer false positives)</option>
-          <option value="medium">Medium — recommended</option>
-          <option value="high">High — flag weak signals too</option>
-        </select>
-        <small class="muted">Sets the score thresholds for <em>suspicious / high / critical</em>. Medium = 30 / 60 / 80.</small>
-      </label>
-      <label class="switch"><input type="checkbox" class="toggle" id="showBadges"> Show warning badges next to flagged links</label>
-      <label class="switch"><input type="checkbox" class="toggle" id="showInterstitial"> Show a click-through interstitial before opening risky links</label>
-      <label class="field indent">
-        <span>Interstitial from level</span>
-        <select id="interstitialLevel">
-          <option value="suspicious">Suspicious and above</option>
-          <option value="high">High and above</option>
-          <option value="critical">Critical only</option>
-        </select>
-      </label>
-      <label class="switch"><input type="checkbox" class="toggle" id="showPageBanner"> Show the page-level banner when a page itself looks like phishing</label>
-      <label class="field indent">
-        <span>Banner from level</span>
-        <select id="pageBannerLevel">
-          <option value="suspicious">Suspicious and above</option>
-          <option value="high">High and above</option>
-          <option value="critical">Critical only</option>
-        </select>
-      </label>
+      <div class="card-head"><h2>Protection</h2><span class="pill" id="perm-mode"></span></div>
+      <p id="perm-status" class="muted">Checking…</p>
+      <div class="btn-row">
+        <button class="btn primary" id="btn-grant">Turn on protection</button>
+        <button class="btn" id="btn-revoke">Turn off automatic protection</button>
+      </div>
     </section>
 
     <section class="card">
-      <h2>Alert sound</h2>
-      <p class="small muted">A short tone, generated on the device (no audio file), when a page looks like phishing, you click a dangerous link, or the threat list blocks a site. Ordinary link badges stay silent.</p>
-      <label class="switch"><input type="checkbox" class="toggle" id="soundEnabled"> Play a sound for dangerous detections</label>
+      <h2>Warnings</h2>
+      <label class="switch"><input type="checkbox" class="toggle" id="showBadges"> Mark suspicious links with a warning sign</label>
+      <label class="switch"><input type="checkbox" class="toggle" id="showInterstitial"> Stop me before I open a dangerous link</label>
+      <label class="switch"><input type="checkbox" class="toggle" id="showPageBanner"> Warn me when a page looks like a scam</label>
+      <label class="switch"><input type="checkbox" class="toggle" id="soundEnabled"> Play a sound when something dangerous is found</label>
       <div class="indent sound-row">
-        <label class="field">
-          <span>Play for</span>
-          <select id="soundLevel">
-            <option value="high">High and critical findings</option>
-            <option value="critical">Critical findings only</option>
-          </select>
-        </label>
         <label class="field">
           <span>Volume <output id="soundVolume-out" class="muted"></output></span>
           <input type="range" id="soundVolume" min="5" max="100" step="5">
@@ -71,38 +42,77 @@
     </section>
 
     <section class="card">
-      <div class="card-head"><h2>Permissions</h2><span class="pill" id="perm-mode"></span></div>
-      <p id="perm-status" class="muted">Checking…</p>
-      <div class="btn-row">
-        <button class="btn primary" id="btn-grant">Enable always-on protection (all sites)</button>
-        <button class="btn" id="btn-revoke">Revert to on-demand mode</button>
-      </div>
-      <p class="small muted">Link Shield ships with only <code>activeTab</code> + <code>scripting</code>. Always-on mode asks for the optional <code>&lt;all_urls&gt;</code> host permission so every page is scanned automatically and threat-list domains can be redirected to the warning page.</p>
-    </section>
-
-    <section class="card">
-      <h2>Whitelist</h2>
-      <p class="small muted">Trusted domains (one per line, subdomains included). The whitelist overrides both heuristics and the threat list.</p>
+      <h2>Trusted sites</h2>
+      <p class="small muted">Link Shield never warns about these sites. One per line.</p>
       <textarea id="whitelist" spellcheck="false" placeholder="example.com&#10;intranet.corp"></textarea>
     </section>
 
     <section class="card">
-      <h2>Lists used by heuristics</h2>
-      <label class="field"><span>High-abuse TLDs (comma separated)</span><textarea id="suspiciousTlds" spellcheck="false" rows="3"></textarea></label>
-      <label class="field"><span>URL shorteners (comma separated)</span><textarea id="shorteners" spellcheck="false" rows="3"></textarea></label>
-      <button class="btn sm" id="btn-reset-lists">Reset lists to defaults</button>
-    </section>
-
-    <section class="card">
-      <h2>History &amp; data</h2>
-      <label class="switch"><input type="checkbox" class="toggle" id="historyEnabled"> Keep a local history of flagged events (powers the dashboard)</label>
-      <p class="small muted">History is capped at 2,000 events and stored only in this browser profile. Clean scans are counted, never stored.</p>
+      <h2>History</h2>
+      <label class="switch"><input type="checkbox" class="toggle" id="historyEnabled"> Remember what was found, for the dashboard</label>
+      <p class="small muted">The last 2,000 findings are kept in this browser only. Safe pages are counted, never saved.</p>
       <div class="btn-row">
-        <button class="btn" id="btn-export-json">Export history (JSON)</button>
-        <button class="btn" id="btn-export-csv">Export history (CSV)</button>
         <button class="btn danger" id="btn-clear">Clear history &amp; statistics</button>
       </div>
     </section>
+
+    <details class="advanced" id="advanced">
+      <summary>Advanced settings</summary>
+
+      <section class="card">
+        <h2>How strict to be</h2>
+        <label class="field">
+          <span>Sensitivity</span>
+          <select id="sensitivity">
+            <option value="low">Low — only strong signs (fewer false alarms)</option>
+            <option value="medium">Medium — recommended</option>
+            <option value="high">High — weak signs too (more false alarms)</option>
+          </select>
+          <small class="muted">Sets the score needed for <em>suspicious / high / critical</em>. Medium is 30 / 60 / 80 out of 100.</small>
+        </label>
+        <label class="field">
+          <span>Stop me before opening links that are</span>
+          <select id="interstitialLevel">
+            <option value="suspicious">Suspicious and above</option>
+            <option value="high">High and above</option>
+            <option value="critical">Critical only</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Show the page warning for pages that are</span>
+          <select id="pageBannerLevel">
+            <option value="suspicious">Suspicious and above</option>
+            <option value="high">High and above</option>
+            <option value="critical">Critical only</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Play the sound for</span>
+          <select id="soundLevel">
+            <option value="high">High and critical findings</option>
+            <option value="critical">Critical findings only</option>
+          </select>
+          <small class="muted">For scam pages, dangerous links you click and blocked sites. Link marks are always silent.</small>
+        </label>
+      </section>
+
+      <section class="card">
+        <h2>Lists used by the detection rules</h2>
+        <label class="field"><span>High-abuse address endings (TLDs, comma separated)</span><textarea id="suspiciousTlds" spellcheck="false" rows="3"></textarea></label>
+        <label class="field"><span>Link shorteners (comma separated)</span><textarea id="shorteners" spellcheck="false" rows="3"></textarea></label>
+        <button class="btn sm" id="btn-reset-lists">Reset lists to defaults</button>
+      </section>
+
+      <section class="card">
+        <h2>Export history</h2>
+        <div class="btn-row">
+          <button class="btn" id="btn-export-json">Export history (JSON)</button>
+          <button class="btn" id="btn-export-csv">Export history (CSV)</button>
+        </div>
+      </section>
+
+      <p class="small muted">Permissions: Link Shield ships with <code>activeTab</code> and <code>scripting</code> only. Automatic protection asks for the optional <code>&lt;all_urls&gt;</code> permission, which also lets it show a warning page instead of a plain browser error for sites on your threat list.</p>
+    </details>
 
     <div class="save-bar">
       <span id="save-status" class="small"></span>

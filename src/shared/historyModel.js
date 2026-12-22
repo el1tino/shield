@@ -25,6 +25,19 @@ export function stripPageUrl(url) {
   }
 }
 
+/** Calendar day in the user's own time zone, as YYYY-MM-DD. */
+export function dayKey(ts = Date.now()) {
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The last `count` day keys, oldest first. Steps by calendar day, so DST changes neither skip nor repeat one. */
+export function recentDayKeys(count, now = Date.now()) {
+  const d = new Date(now);
+  return Array.from({ length: count }, (_, i) => dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - (count - 1 - i), 12).getTime()));
+}
+
 function dedupeKey(ev) {
   return `${ev.type}|${ev.source}|${ev.url}|${ev.pageDomain}`;
 }

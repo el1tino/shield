@@ -2,10 +2,11 @@
 import browser from 'webextension-polyfill';
 import { MSG, SOURCE_LABELS } from '../shared/messages.js';
 import { $, $$, el, send, fmtTime, truncate, levelColorClass } from '../shared/util.js';
-import { getHistory, getDaily, getWhitelist, dayKey } from '../shared/storage.js';
+import { getHistory, getDaily, getWhitelist } from '../shared/storage.js';
+import { recentDayKeys } from '../shared/historyModel.js';
 import { REASON_LABELS } from '../engine/constants.js';
-import { splitHostname, HOSTING_SUFFIXES } from '../engine/url.js';
-import { suggestThreatIndicator } from '../engine/threatlist.js';
+import { HOSTING_SUFFIXES } from '../engine/url.js';
+import { suggestThreatIndicator, trustScope } from '../engine/threatlist.js';
 import { lineChart, barChart, stackedBar } from './charts.js';
 
 const PAGE_SIZE = 50;
@@ -28,7 +29,7 @@ function toast(msg) {
   toast.timer = setTimeout(() => { t.hidden = true; }, 2500);
 }
 
-const SOURCE_SHORT = { 'threat-list': 'Threat list', heuristic: 'Heuristic', page: 'Page-level', whitelist: 'Whitelisted', clean: 'Clean' };
+const SOURCE_SHORT = { 'threat-list': 'Threat list', heuristic: 'Address', page: 'Page', whitelist: 'Trusted', clean: 'Clean' };
 
 /* ------------------------------------------------------------- stats */
 
@@ -48,14 +49,13 @@ function renderTiles() {
     { label: 'Critical', value: byLevel.critical, color: '#991b1b' },
     { label: 'High', value: byLevel.high, color: 'var(--ls-high)' },
     { label: 'Suspicious', value: byLevel.suspicious, color: 'var(--ls-suspicious)' },
-    { label: 'Safe / whitelisted', value: byLevel.safe, color: 'var(--ls-safe)' },
+    { label: 'Safe / trusted', value: byLevel.safe, color: 'var(--ls-safe)' },
   ]);
 }
 
 function renderTrend() {
   const labels = [], scanned = [], flagged = [];
-  for (let i = range - 1; i >= 0; i--) {
-    const k = dayKey(Date.now() - i * 86400000);
+  for (const k of recentDayKeys(range)) {
     const d = daily[k] || { scanned: 0, flagged: 0 };
     labels.push(k.slice(5));
     scanned.push(d.scanned);
@@ -100,13 +100,13 @@ function isWhitelisted(domain) {
 }
 
 async function whitelistDomain(domain, h) {
-  const { registrable } = splitHostname(domain);
+  const site = trustScope(domain);
   // Trusting silences every future warning for the domain; make that deliberate for serious findings.
   if (h && (h.source === 'threat-list' || h.level === 'critical' || h.level === 'high')
-    && !confirm(`${registrable} was flagged ${h.source === 'threat-list' ? 'by your threat list' : `as ${h.level} risk`}.\n\nTrust it anyway? Link Shield will stop warning about this domain.`)) return;
-  const next = [...new Set([...whitelist, registrable])];
+    && !confirm(`${site} was flagged ${h.source === 'threat-list' ? 'by your threat list' : `as ${h.level} risk`}.\n\nTrust it anyway? Link Shield will stop warning about this domain.`)) return;
+  const next = [...new Set([...whitelist, site])];
   whitelist = await send(MSG.SET_WHITELIST, { whitelist: next, markHistory: true });
-  toast(`Whitelisted ${registrable}`);
+  toast(`You now trust ${site}`);
   await load();
 }
 
@@ -151,10 +151,10 @@ function renderHistory() {
     el('td', { class: 'src' }, [
       el('span', { class: `pill src-${h.source}`, title: SOURCE_LABELS[h.source] || h.source, text: SOURCE_SHORT[h.source] || h.source }),
       h.origin && h.origin !== 'scan' ? el('div', { class: 'small muted', text: h.origin }) : null,
-      h.whitelisted || isWhitelisted(h.domain) ? el('div', {}, [el('span', { class: 'tag wl', text: 'whitelisted' })]) : null,
+      h.whitelisted || isWhitelisted(h.domain) ? el('div', {}, [el('span', { class: 'tag wl', text: 'trusted' })]) : null,
     ]),
     el('td', {}, [el('div', { class: 'actions' }, [
-      el('button', { class: 'btn sm ghost', text: 'Trust', title: `Whitelist ${h.domain}`, onclick: () => whitelistDomain(h.domain, h) }),
+      el('button', { class: 'btn sm ghost', text: 'Trust', title: `Stop warnings about ${h.domain}`, onclick: () => whitelistDomain(h.domain, h) }),
       el('button', { class: 'btn sm ghost danger', text: 'Block', title: 'Add to your threat list', onclick: () => addToThreatList(h) }),
       el('button', { class: 'btn sm ghost', text: 'Re-check', title: 'Score this URL again with the current rules', onclick: () => recheck(h) }),
     ])]),

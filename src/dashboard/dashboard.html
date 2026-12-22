@@ -22,8 +22,8 @@
       <div class="card tile src-flag"><span class="label">Flagged</span><strong id="t-flagged">0</strong><span class="sub" id="t-flagged-rate">&nbsp;</span></div>
       <div class="card tile"><span class="label">Sites with findings</span><strong id="t-sites">0</strong><span class="sub">distinct domains</span></div>
       <div class="card tile src-threat" title="Exact match on your own indicators"><span class="label">Threat list</span><strong id="t-threat">0</strong><span class="sub">blocked by exact match</span></div>
-      <div class="card tile src-heur" title="Scored by the per-link URL heuristics"><span class="label">Heuristic</span><strong id="t-heur">0</strong><span class="sub">per-link URL analysis</span></div>
-      <div class="card tile src-page" title="The page itself looked like phishing"><span class="label">Page-level</span><strong id="t-page">0</strong><span class="sub">forms, impersonation</span></div>
+      <div class="card tile src-heur" title="Links whose address looked suspicious"><span class="label">Suspicious links</span><strong id="t-heur">0</strong><span class="sub">judged by their address</span></div>
+      <div class="card tile src-page" title="The page itself looked like phishing"><span class="label">Suspicious pages</span><strong id="t-page">0</strong><span class="sub">forms, impersonation</span></div>
     </section>
 
     <section class="card">
@@ -61,10 +61,10 @@
         <h2>History <span class="muted small" id="history-count"></span></h2>
         <div class="filters">
           <input type="search" id="q" placeholder="Search URL, page, reason…">
-          <select id="f-source"><option value="">All sources</option><option value="threat-list">Threat list</option><option value="heuristic">Heuristic</option><option value="page">Page-level</option><option value="whitelist">Whitelisted</option></select>
+          <select id="f-source"><option value="">All sources</option><option value="threat-list">Threat list</option><option value="heuristic">Suspicious links</option><option value="page">Suspicious pages</option><option value="whitelist">Trusted</option></select>
           <select id="f-level"><option value="">All levels</option><option value="critical">Critical</option><option value="high">High</option><option value="suspicious">Suspicious</option><option value="safe">Safe</option></select>
           <select id="f-type"><option value="">Links &amp; pages</option><option value="link">Links</option><option value="page">Pages</option></select>
-          <label class="switch small"><input type="checkbox" id="f-hide-wl"> Hide whitelisted</label>
+          <label class="switch small"><input type="checkbox" id="f-hide-wl"> Hide trusted</label>
         </div>
       </div>
       <div class="table-wrap">

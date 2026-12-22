@@ -17,11 +17,11 @@ import * as store from '../shared/storage.js';
 import { stripPageUrl } from '../shared/historyModel.js';
 import {
   createRules, scoreLink, makeEntry, dedupe, parseImport, splitHostname, matchThreatList, buildIndex,
-  suggestThreatIndicator, HOSTING_SUFFIXES,
+  suggestThreatIndicator, trustScope, HOSTING_SUFFIXES,
 } from '../engine/index.js';
 import { syncRules, allowTemporarily, TEMP_ALLOW_ALARM } from './dnr.js';
 import { REMOTE_ALARM, scheduleRemoteAlarm, updateRemoteList } from './remoteList.js';
-import { ensureContentScriptRegistration, injectInto, messageTab } from './contentScripts.js';
+import { ensureContentScriptRegistration, injectInto, messageTab, scanOpenTabs } from './contentScripts.js';
 import { maybeAlert } from './sound.js';
 
 const MENU_CHECK_LINK = 'ls-check-link';
@@ -45,6 +45,8 @@ browser.runtime.onInstalled.addListener(async (details) => {
   await initialise();
   if (details.reason === 'install') {
     await store.setSettings({}); // persist defaults so the options page shows them
+    // Protection is off until the user grants access, so ask right away.
+    await browser.tabs.create({ url: browser.runtime.getURL('welcome/welcome.html') }).catch(() => {});
   }
 });
 
@@ -55,8 +57,8 @@ browser.runtime.onStartup.addListener(() => { initialise(); });
 async function createMenus() {
   await browser.contextMenus.removeAll().catch(() => {});
   browser.contextMenus.create({ id: MENU_CHECK_LINK, title: 'Check this link with Link Shield', contexts: ['link'] });
-  browser.contextMenus.create({ id: MENU_REPORT_PAGE, title: 'Report this page as phishing', contexts: ['page'] });
-  browser.contextMenus.create({ id: MENU_SCAN_PAGE, title: 'Scan this page with Link Shield', contexts: ['page'] });
+  browser.contextMenus.create({ id: MENU_REPORT_PAGE, title: 'Block this site with Link Shield', contexts: ['page'] });
+  browser.contextMenus.create({ id: MENU_SCAN_PAGE, title: 'Check this page with Link Shield', contexts: ['page'] });
 }
 
 browser.contextMenus.onClicked.addListener(async (info, tab) => {
@@ -145,11 +147,20 @@ async function addThreatEntries(items, source = 'manual') {
   return { added: after.length - before.length, total: after.length, invalid: items.length - entries.length };
 }
 
+async function trustSite(hostname) {
+  const domain = trustScope(String(hostname || ''));
+  if (!domain) return { ok: false, error: 'No site to trust' };
+  await store.updateWhitelist((list) => [...list, domain]);
+  await store.updateHistoryWhere((h) => h.domain === domain || h.domain.endsWith('.' + domain), { whitelisted: true });
+  await afterThreatListChange();
+  return { ok: true, domain };
+}
+
 /** Report a page: domain for attacker domains, exact URL on shared/brand platforms. */
 async function reportPage(pageUrl, note) {
   const indicator = suggestThreatIndicator(pageUrl, { hostingSuffixes: [...HOSTING_SUFFIXES] });
   if (!indicator) return { added: 0, invalid: 1 };
-  return addThreatEntries([{ ...indicator, category: 'phishing', note }]);
+  return { ...await addThreatEntries([{ ...indicator, category: 'phishing', note }]), type: indicator.type };
 }
 
 async function afterThreatListChange() {
@@ -219,6 +230,11 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading') {
     store.clearTabState(tabId);
     updateBadge(tabId, null);
+  } else if (changeInfo.status === 'complete') {
+    // Going back, or a page changing its own address, "loads" a page whose
+    // content script is already running and has nothing new to say. Ask for
+    // its findings again, or the badge and popup would stay blank.
+    browser.tabs.sendMessage(tabId, { type: MSG.REPORT_STATE }).catch(() => {});
   }
 });
 
@@ -236,7 +252,11 @@ browser.alarms.onAlarm.addListener(async (alarm) => {
 /* --------------------------------------------------------- permissions */
 
 if (browser.permissions?.onAdded) {
-  browser.permissions.onAdded.addListener(async () => { await ensureContentScriptRegistration(); await syncRules(); });
+  browser.permissions.onAdded.addListener(async () => {
+    const granted = await ensureContentScriptRegistration();
+    await syncRules();
+    if (granted) await scanOpenTabs();
+  });
   browser.permissions.onRemoved.addListener(async () => { await ensureContentScriptRegistration(); await syncRules(); });
 }
 
@@ -267,10 +287,20 @@ const handlers = {
     return reportPage(pageUrl, String(msg.note || 'Reported from page banner').slice(0, 200));
   },
 
+  async [MSG.TRUST_PAGE](_msg, sender) {
+    // Like REPORT_PAGE: the browser says which page this is, not the message.
+    // A site the user put on the threat list is not trusted from its own banner.
+    let url;
+    try { url = new URL(sender.tab?.url || ''); } catch { return { ok: false, error: 'No site to trust' }; }
+    if (!/^https?:$/.test(url.protocol)) return { ok: false, error: 'No site to trust' };
+    if (matchThreatList(url.href, buildIndex(await store.getThreatEntries()))) return { ok: false, error: 'This site is on your threat list' };
+    return trustSite(url.hostname);
+  },
+
   async [MSG.GET_TAB_STATE](msg) {
-    const state = await store.getTabState(msg.tabId);
+    const [state, paused] = await Promise.all([store.getTabState(msg.tabId), store.getSiteDisabled()]);
     const alwaysOn = await browser.permissions.contains({ origins: ['<all_urls>'] }).catch(() => false);
-    return { state, alwaysOn };
+    return { state, alwaysOn, siteEnabled: !paused.includes(msg.hostname) };
   },
   async [MSG.SCAN_ACTIVE_TAB](msg) {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
@@ -290,21 +320,11 @@ const handlers = {
     return { ok: true };
   },
   async [MSG.SET_SITE_ENABLED](msg) {
-    const list = await store.getSiteDisabled();
-    const next = msg.enabled ? list.filter((h) => h !== msg.hostname) : [...new Set([...list, msg.hostname])];
-    await store.setSiteDisabled(next);
+    await store.updateSiteDisabled((list) => (msg.enabled ? list.filter((h) => h !== msg.hostname) : [...new Set([...list, msg.hostname])]));
     await broadcastContextChanged();
     return { ok: true };
   },
-  async [MSG.TRUST_SITE](msg) {
-    const { registrable } = splitHostname(String(msg.hostname || ''));
-    if (!registrable) return { ok: false, error: 'No site to trust' };
-    const whitelist = await store.getWhitelist();
-    await store.setWhitelist([...whitelist, registrable]);
-    await store.updateHistoryWhere((h) => h.domain === registrable || h.domain.endsWith('.' + registrable), { whitelisted: true });
-    await afterThreatListChange();
-    return { ok: true, domain: registrable };
-  },
+  async [MSG.TRUST_SITE](msg) { return trustSite(msg.hostname); },
 
   async [MSG.GET_SETTINGS]() { return store.getSettings(); },
   async [MSG.SET_SETTINGS](msg) {
@@ -315,8 +335,7 @@ const handlers = {
   },
   async [MSG.GET_WHITELIST]() { return store.getWhitelist(); },
   async [MSG.SET_WHITELIST](msg) {
-    await store.setWhitelist(msg.whitelist || []);
-    const saved = await store.getWhitelist();
+    const saved = await store.updateWhitelist(() => msg.whitelist || []);
     if (msg.markHistory) {
       await store.updateHistoryWhere((h) => saved.some((d) => h.domain === d || h.domain.endsWith('.' + d)), { whitelisted: true });
     }
@@ -376,7 +395,7 @@ const handlers = {
   },
   async [MSG.ALLOW_BLOCKED_ONCE](msg) {
     // The warning page is web-accessible, so any site can open it with a
-    // crafted #u= value. Only grant a temporary allow for an http(s) URL that
+    // crafted #u= value, and content scripts live inside hostile pages. Only grant a temporary allow for an http(s) URL that
     // really is on the threat list as a domain entry; never for an empty host
     // (which would have produced an allow-everything rule).
     let url;

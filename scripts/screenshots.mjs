@@ -87,6 +87,13 @@ for (const scheme of ['light', 'dark']) {
   await blocked.waitForTimeout(500);
   if (scheme === 'light') await blocked.screenshot({ path: path.join(out, 'warning-page.png') });
 
+  // First-run page as a new user sees it (the e2e build already has access, so pretend it does not).
+  const welcome = await ctx.newPage();
+  await welcome.addInitScript(() => { chrome.permissions.contains = async () => false; });
+  await welcome.goto(`chrome-extension://${id}/welcome/welcome.html`);
+  await welcome.waitForTimeout(300);
+  if (scheme === 'light') await welcome.screenshot({ path: path.join(out, 'welcome.png') });
+
   const dash = await ctx.newPage();
   await dash.goto(`chrome-extension://${id}/dashboard/dashboard.html`);
   await dash.waitForTimeout(800);

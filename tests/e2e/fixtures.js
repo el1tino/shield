@@ -46,11 +46,13 @@ export const test = base.extend({
   extContext: [async ({}, use) => {
     const launch = {
       headless: true,
+      // Playwright turns the back/forward cache off; real browsers have it on.
+      ignoreDefaultArgs: ['--disable-back-forward-cache'],
       args: [
         `--disable-extensions-except=${EXTENSION_DIR}`,
         `--load-extension=${EXTENSION_DIR}`,
         // Microsoft's sign-in CDN is referenced by the AitM fixture; keep tests offline.
-        '--host-resolver-rules=MAP *.test 127.0.0.1, MAP aadcdn.msftauth.net 127.0.0.1',
+        '--host-resolver-rules=MAP *.test 127.0.0.1, MAP *.test. 127.0.0.1, MAP aadcdn.msftauth.net 127.0.0.1',
       ],
     };
     // CHROMIUM_PATH lets a preinstalled browser be used; otherwise Playwright's
